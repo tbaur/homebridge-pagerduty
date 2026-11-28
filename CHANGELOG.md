@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.2.0](https://github.com/tbaur/homebridge-pagerduty/compare/v2.1.1...v2.2.0) (2026-11-28)
+
+
+### Features
+
+* damp flapping alerts and harden signal store and delivery ([#35](https://github.com/tbaur/homebridge-pagerduty/issues/35)) ([0de1561](https://github.com/tbaur/homebridge-pagerduty/commit/0de156109b8026817325940c38fcde5f93de6d80))
+
 ## [2.1.1](https://github.com/tbaur/homebridge-pagerduty/compare/v2.1.0...v2.1.1) (2026-10-26)
 
 
