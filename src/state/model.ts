@@ -109,9 +109,12 @@ export function alertTargetKey(alertId: string): string {
   return `alert:${alertId}`
 }
 
+/** What a signal's target key starts with, before `<plugin>/<signal>`. */
+export const SIGNAL_TARGET_PREFIX = 'signal:'
+
 /** Target key for a signal, with or without a switch. */
 export function signalTargetKey(ref: SignalRef): string {
-  return `signal:${ref.plugin}/${ref.signal}`
+  return `${SIGNAL_TARGET_PREFIX}${ref.plugin}/${ref.signal}`
 }
 
 /** `dedup_key` for an alert: `<source>/<alertId>`. */

@@ -120,6 +120,23 @@ export interface ResolvedSignalPlugin {
     allow: boolean;
     signals: ResolvedSignal[];
 }
+/**
+ * Signal settings that failed validation but still say which plugin or signal
+ * they belong to.
+ *
+ * Held like an alert entry: rows, switches, delivered records and accessories
+ * stay exactly as they were, and nothing is sent for them. Without this, a
+ * hand-edited typo under `signals` would resolve live incidents and delete
+ * switches along with their automations.
+ */
+export interface HeldSignals {
+    /** The whole `signals` value is unreadable, so every plugin's signals are held. */
+    all: boolean;
+    /** Plugins whose entry is unreadable. */
+    plugins: string[];
+    /** `<plugin>/<signal>` keys whose settings are unreadable. */
+    signals: string[];
+}
 /** Platform-wide options after validation and defaulting. */
 export interface ResolvedOptions {
     deliveryFaultSensor: boolean;
@@ -149,6 +166,7 @@ export interface ResolvedConfig {
     };
     /** Every plugin entry in config, allowed or not, so the settings screen keeps their values. */
     signalPlugins: ResolvedSignalPlugin[];
+    heldSignals: HeldSignals;
     options: ResolvedOptions;
 }
 /** What an accessory is. Part of its identity, and therefore of its UUID. */
@@ -208,6 +226,8 @@ export interface DeliveryGauges {
     openAlerts: number;
     pending: number;
     heldByMaintenance: number;
+    /** Alerts whose triggers wait because they are flapping. */
+    damped: number;
     rejected: number;
     deliveryFault: boolean;
     /** Null when the signal store is not in use. */

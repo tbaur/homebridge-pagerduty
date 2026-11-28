@@ -64,24 +64,37 @@ export function buildEvent(action: Action, input: { routingKey: string; source: 
 }
 
 /** How the sender treats a response status. */
-export type StatusClass = 'delivered' | 'rejected' | 'rateLimited' | 'retry'
+export type StatusClass = 'delivered' | 'rejected' | 'rateLimited' | 'refused' | 'retry'
+
+/**
+ * Statuses that say the event itself is wrong, so sending the same body again
+ * cannot help. PagerDuty documents only `400`; `413` and `422` say the same
+ * thing about the body.
+ */
+const EVENT_REJECTED = new Set([400, 413, 422])
 
 /**
  * Classify a status.
  *
- * `2xx` is delivered (anything but `202` also warns). `408` and `429` wait
- * minutes. Any other `4xx` is PagerDuty refusing the event, which no retry
- * will change. `3xx` (never followed), `5xx` and anything odd are retried.
+ * `2xx` is delivered (anything but `202` also warns). `400`, `413` and `422`
+ * reject the event, and no retry will change that. `408` and `429` wait
+ * minutes. Any other `4xx` is not something PagerDuty documents. It more
+ * likely comes from a proxy or an edge in front of PagerDuty than from the
+ * event, so it is retried on the same slow backoff as a rate limit rather than
+ * dropped. `3xx` (never followed), `5xx` and anything odd are retried.
  */
 export function classifyStatus(status: number): StatusClass {
   if (status >= 200 && status < 300) {
     return 'delivered'
   }
+  if (EVENT_REJECTED.has(status)) {
+    return 'rejected'
+  }
   if (status === 408 || status === 429) {
     return 'rateLimited'
   }
   if (status >= 400 && status < 500) {
-    return 'rejected'
+    return 'refused'
   }
   return 'retry'
 }

@@ -55,6 +55,12 @@ export declare class AlertController {
     private readonly catalogListeners;
     private readonly abort;
     private readonly knownForeignWriters;
+    /** Plugins already named for writing an `updated_at` that is not Unix milliseconds. */
+    private readonly knownBadClocks;
+    /** When each target's recent triggers were accepted, oldest first. In memory only. */
+    private readonly recentTriggers;
+    /** Damped targets already named in the log. */
+    private readonly dampedWarned;
     private readonly outageGapKeys;
     private state;
     private plan;
@@ -106,6 +112,12 @@ export declare class AlertController {
     private recordRejected;
     /** Alerts that had an unsent trigger during the outage and are now closed with nothing delivered. */
     private countSuperseded;
+    /** Targets that sent {@link FLAP_MAX_TRIGGERS} triggers within the window. Forgets older triggers. */
+    private dampedKeys;
+    /** When a damped target's count falls below the limit: its oldest counted trigger leaves the window. */
+    private dampingEndsAt;
+    /** Warn once per spell of damping, and wake the sender when the first one ends. */
+    private noteDamping;
     private handleDeadlines;
     private scheduleDeadline;
     private updateFault;
@@ -128,6 +140,13 @@ export declare class AlertController {
     private pollSignals;
     private updateCatalog;
     private applySignalRows;
+    /** Name each plugin once whose `updated_at` had to be replaced by the clock. */
+    private reportBadClocks;
+    /**
+     * A busy store is routine and logs at debug, until it has been busy long
+     * enough to open the delivery sensor. Then it warns like any other cause, so
+     * the sensor never opens without a line that says why.
+     */
     private noteStoreUnavailable;
     private noteStoreAvailable;
     private warnAboutKeyChange;

@@ -8,10 +8,24 @@
  */
 
 import { MAX_SIGNAL_SWITCHES } from '../settings'
-import type { ResolvedConfig, ResolvedSignal, SignalRef } from '../types'
+import type { HeldSignals, ResolvedConfig, ResolvedSignal, SignalRef } from '../types'
 import { defaultSignalSwitchName } from './schema'
 
 type SignalConfig = Pick<ResolvedConfig, 'signalPlugins'>
+
+/** Nothing held. */
+export function noHeldSignals(): HeldSignals {
+  return { all: false, plugins: [], signals: [] }
+}
+
+/**
+ * True when a signal's settings are held for an invalid entry, by
+ * `<plugin>/<signal>`. Nothing is sent or removed for a held signal.
+ */
+export function isSignalHeld(config: Pick<ResolvedConfig, 'heldSignals'>, refKey: string): boolean {
+  const held = config.heldSignals
+  return held.all || held.signals.includes(refKey) || held.plugins.includes(refKey.slice(0, refKey.lastIndexOf('/')))
+}
 
 /** The plugins allowed to page. */
 export function allowedPlugins(config: SignalConfig): string[] {

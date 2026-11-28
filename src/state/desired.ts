@@ -11,7 +11,7 @@
  * and a signal follows its switch when it has one and its row when it does not.
  */
 
-import { allowedPlugins, signalSettings, signalSwitches } from '../signals/config'
+import { allowedPlugins, isSignalHeld, signalSettings, signalSwitches } from '../signals/config'
 import { parseSignalRef, signalRefKey } from '../signals/schema'
 import { EVENT_GROUP } from '../settings'
 import type { ResolvedAlert, ResolvedConfig, ResolvedSignal } from '../types'
@@ -24,6 +24,7 @@ import {
   levelKey,
   maxSeverity,
   signalDedupKey,
+  SIGNAL_TARGET_PREFIX,
   signalTargetKey,
 } from './model'
 
@@ -41,13 +42,29 @@ export function computeDesired(
   }
   for (const refKey of signalRefKeys(config, state)) {
     const ref = parseSignalRef(refKey)
-    const settings = ref === undefined ? undefined : signalSettings(config, ref)
+    const settings = ref === undefined || isSignalHeld(config, refKey) ? undefined : signalSettings(config, ref)
     if (settings?.enabled === true) {
       const target = signalTarget(settings, config.source, state)
       desired.set(target.key, target)
     }
   }
+  for (const refKey of heldSignalRefKeys(config, state)) {
+    const key = `${SIGNAL_TARGET_PREFIX}${refKey}`
+    desired.set(key, heldTarget(key, refKey))
+  }
   return desired
+}
+
+/**
+ * Every signal that state knows about and whose settings are held. Each gets a
+ * held target, so nothing is sent for it, in either direction.
+ */
+function heldSignalRefKeys(config: ResolvedConfig, state: PersistedState): Set<string> {
+  const delivered = Object.keys(state.delivered)
+    .filter((key) => key.startsWith(SIGNAL_TARGET_PREFIX))
+    .map((key) => key.slice(SIGNAL_TARGET_PREFIX.length))
+  const known = [...config.heldSignals.signals, ...Object.keys(state.rowsSeen), ...Object.keys(state.switches), ...delivered]
+  return new Set(known.filter((refKey) => isSignalHeld(config, refKey)))
 }
 
 /** Signals with a row from an allowed plugin, plus signals with a switch but no row yet. */

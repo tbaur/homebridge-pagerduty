@@ -58,9 +58,5 @@ class DeliveryHealth {
         }
         return causes;
     }
-    /** True when {@link causes} is not empty. */
-    isFault(input) {
-        return this.causes(input).length > 0;
-    }
 }
 exports.DeliveryHealth = DeliveryHealth;

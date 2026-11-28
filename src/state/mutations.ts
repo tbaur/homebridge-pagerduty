@@ -11,6 +11,7 @@
  * controller decides when to call these and persists the result.
  */
 
+import { MAX_SIGNAL_TIME_AGE_MS, SIGNAL_TIME_SKEW_MS } from '../settings'
 import { signalRefKey } from '../signals/schema'
 import type { ResolvedAlert, Severity, SignalRow } from '../types'
 import type { PersistedState } from './model'
@@ -151,6 +152,11 @@ export interface RowsResult {
   changed: string[]
   /** True when anything at all was written, including a summary. */
   dirty: boolean
+  /**
+   * Changed rows whose `updated_at` was not a plausible time in Unix
+   * milliseconds, by `<plugin>/<signal>`. Their change is timed by the clock.
+   */
+  timeOutOfRange: string[]
 }
 
 /**
@@ -165,7 +171,7 @@ export interface RowsResult {
  * is known to be complete.
  */
 export function applyRows(state: PersistedState, update: RowsUpdate): RowsResult {
-  const result: RowsResult = { changed: [], dirty: false }
+  const result: RowsResult = { changed: [], dirty: false, timeOutOfRange: [] }
   const present = new Set<string>()
   for (const row of update.rows) {
     if (!update.allowed.includes(row.plugin)) {
@@ -181,9 +187,12 @@ export function applyRows(state: PersistedState, update: RowsUpdate): RowsResult
       }
       continue
     }
-    const changedAt = row.updatedAt > 0 && row.updatedAt <= update.now ? row.updatedAt : update.now
-    state.rowsSeen[key] = { active: row.active, severity: row.severity, summary: row.summary, changedAt }
-    driveSwitch({ state, update, key, on: row.active, at: changedAt })
+    const changedAt = changeTime(row.updatedAt, update.now)
+    if (changedAt.outOfRange) {
+      result.timeOutOfRange.push(key)
+    }
+    state.rowsSeen[key] = { active: row.active, severity: row.severity, summary: row.summary, changedAt: changedAt.at }
+    driveSwitch({ state, update, key, on: row.active, at: changedAt.at })
     result.changed.push(key)
     result.dirty = true
   }
@@ -191,6 +200,23 @@ export function applyRows(state: PersistedState, update: RowsUpdate): RowsResult
     clearMissingRows(state, update, present, result)
   }
   return result
+}
+
+/**
+ * When a row change happened. `updated_at` when it is a plausible time, and
+ * otherwise the time it was read.
+ *
+ * A future time is the clock. So is one more than {@link MAX_SIGNAL_TIME_AGE_MS}
+ * old, which is what a writer that stores seconds produces. Kept, such a time
+ * would be older than any switch a person flipped, and the row could never set
+ * that switch again.
+ */
+function changeTime(updatedAt: number, now: number): { at: number; outOfRange: boolean } {
+  const tooOld = updatedAt <= 0 || updatedAt < now - MAX_SIGNAL_TIME_AGE_MS
+  if (tooOld || updatedAt > now) {
+    return { at: now, outOfRange: tooOld || updatedAt > now + SIGNAL_TIME_SKEW_MS }
+  }
+  return { at: updatedAt, outOfRange: false }
 }
 
 function clearMissingRows(
@@ -236,21 +262,22 @@ export function applySignalSwitchWrite(state: PersistedState, refKey: string, wr
  * state for signals that no longer have a switch.
  *
  * Delivered records stay, so the reconciler still resolves anything that was
- * open. Only the memory of the row or switch goes.
+ * open. Only the memory of the row or switch goes. A held signal keeps both,
+ * because its settings could not be read and nobody chose to remove it.
  */
 export function pruneSignals(
   state: PersistedState,
-  keep: { allowed: readonly string[]; switches: ReadonlySet<string> },
+  keep: { allowed: readonly string[]; switches: ReadonlySet<string>; held: (refKey: string) => boolean },
 ): boolean {
   let changed = false
   for (const key of Object.keys(state.rowsSeen)) {
-    if (!keep.allowed.includes(key.slice(0, key.lastIndexOf('/')))) {
+    if (!keep.allowed.includes(key.slice(0, key.lastIndexOf('/'))) && !keep.held(key)) {
       delete state.rowsSeen[key]
       changed = true
     }
   }
   for (const key of Object.keys(state.switches)) {
-    if (!keep.switches.has(key)) {
+    if (!keep.switches.has(key) && !keep.held(key)) {
       delete state.switches[key]
       changed = true
     }

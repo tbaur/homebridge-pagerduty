@@ -52,6 +52,13 @@ export interface SenderDeps {
   sleep?: (ms: number) => InterruptibleSleep
 }
 
+/** How each kind of failure reads in the outage line. */
+const FAILURE_WORDS = {
+  fast: 'is not reachable',
+  rateLimited: 'is rate limiting events',
+  refused: 'refused the request',
+} as const
+
 /** Equal jitter: at least half the window, so a `429` never retries at once. */
 export function equalJitterDelayMs(input: {
   attempt: number
@@ -104,7 +111,11 @@ export class Sender {
     }
   }
 
-  /** Stop sending. An in-flight request is left to finish; nothing new starts. */
+  /**
+   * Stop sending. Nothing new starts, and a backoff is cut short. This does
+   * not cancel a request in flight: the controller aborts it, and an answer
+   * that still arrives is recorded as usual.
+   */
   async stop(): Promise<void> {
     this.stopped = true
     this.backoff?.interrupt()
@@ -143,8 +154,13 @@ export class Sender {
     try {
       response = await this.deps.post(action)
     } catch (error) {
+      if (this.stopped) {
+        // Aborted by shutdown. PagerDuty was not unreachable, so say nothing
+        // and count nothing; the next start sends whatever is still due.
+        return 0
+      }
       this.deps.onRequest?.(this.now() - started, false)
-      return this.failed(action, { detail: describeError(error), rateLimited: false })
+      return this.failed(action, { detail: describeError(error), backoff: 'fast' })
     }
     const outcome = classifyStatus(response.status)
     this.deps.onRequest?.(this.now() - started, outcome === 'delivered')
@@ -159,13 +175,14 @@ export class Sender {
         this.deps.onRejected(action, rejectionReason(response.status, response.body))
         return 0
       case 'rateLimited':
+      case 'refused':
         return this.failed(action, {
           detail: `HTTP ${response.status}`,
-          rateLimited: true,
+          backoff: outcome,
           retryAfterMs: parseRetryAfterMs(response.headers['retry-after'], MAX_RETRY_AFTER_MS, this.now),
         })
       default:
-        return this.failed(action, { detail: `HTTP ${response.status}`, rateLimited: false })
+        return this.failed(action, { detail: `HTTP ${response.status}`, backoff: 'fast' })
     }
   }
 
@@ -177,21 +194,28 @@ export class Sender {
     }
   }
 
-  private failed(action: Action, failure: { detail: string; rateLimited: boolean; retryAfterMs?: number }): number {
+  /**
+   * Record a failed attempt and return the wait before the next one.
+   *
+   * `fast` is a network or server failure: full jitter from 5 seconds. A rate
+   * limit, and a `4xx` that PagerDuty does not document, wait minutes, with
+   * equal jitter and any `Retry-After` honoured.
+   */
+  private failed(action: Action, failure: { detail: string; backoff: 'fast' | 'rateLimited' | 'refused'; retryAfterMs?: number }): number {
     this.failures += 1
     if (action.kind === 'trigger') {
       this.attemptedDuringOutage.add(action.key)
     }
-    const delayMs = failure.rateLimited
-      ? Math.max(failure.retryAfterMs ?? 0, equalJitterDelayMs({
+    const delayMs = failure.backoff === 'fast'
+      ? backoffDelayMs({ attempt: this.failures, baseMs: BACKOFF_BASE_MS, maxMs: BACKOFF_MAX_MS, random: this.random })
+      : Math.max(failure.retryAfterMs ?? 0, equalJitterDelayMs({
         attempt: this.failures,
         baseMs: RATE_LIMIT_BACKOFF_BASE_MS,
         maxMs: BACKOFF_MAX_MS,
         random: this.random,
       }))
-      : backoffDelayMs({ attempt: this.failures, baseMs: BACKOFF_BASE_MS, maxMs: BACKOFF_MAX_MS, random: this.random })
     const now = this.now()
-    const what = failure.rateLimited ? 'is rate limiting events' : 'is not reachable'
+    const what = FAILURE_WORDS[failure.backoff]
     const line = `PagerDuty ${what} (${failure.detail}); retrying in ${Math.round(delayMs / 1_000)}s`
     if (this.outageSince === null || now - this.lastOutageWarnAt >= OUTAGE_REWARN_MS) {
       this.outageSince ??= now

@@ -8,12 +8,26 @@
  * @fileoverview Lookups over the validated `signals` settings.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.noHeldSignals = noHeldSignals;
+exports.isSignalHeld = isSignalHeld;
 exports.allowedPlugins = allowedPlugins;
 exports.signalSettings = signalSettings;
 exports.requestedSignalSwitches = requestedSignalSwitches;
 exports.signalSwitches = signalSwitches;
 const settings_1 = require("../settings");
 const schema_1 = require("./schema");
+/** Nothing held. */
+function noHeldSignals() {
+    return { all: false, plugins: [], signals: [] };
+}
+/**
+ * True when a signal's settings are held for an invalid entry, by
+ * `<plugin>/<signal>`. Nothing is sent or removed for a held signal.
+ */
+function isSignalHeld(config, refKey) {
+    const held = config.heldSignals;
+    return held.all || held.signals.includes(refKey) || held.plugins.includes(refKey.slice(0, refKey.lastIndexOf('/')));
+}
 /** The plugins allowed to page. */
 function allowedPlugins(config) {
     return config.signalPlugins.filter((entry) => entry.allow).map((entry) => entry.plugin);

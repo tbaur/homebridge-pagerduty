@@ -26,6 +26,14 @@ export interface DynamicSchemaInput {
     catalog: readonly CatalogEntry[];
     signalPlugins: readonly ResolvedSignalPlugin[];
 }
+/**
+ * The settings screen's check for a HomeKit name. A hint only: the validator
+ * cleans whatever is saved. Written without `\p{...}`, because a form library
+ * may compile it without the `u` flag, so `\u00AA-\uFFFF` stands in for
+ * letters outside ASCII. Matches `pattern` on the names in `config.schema.json`,
+ * which a test checks.
+ */
+export declare const HOMEKIT_NAME_HINT = "^[A-Za-z0-9\\u00AA-\\uFFFF](?:[A-Za-z0-9\\u00AA-\\uFFFF '&!._:;()/,-]*[A-Za-z0-9\\u00AA-\\uFFFF])?$";
 /** Build the settings screen. Pure. */
 export declare function buildDynamicSchema(input: DynamicSchemaInput): JsonObject;
 /** Construction options for {@link DynamicSchemaWriter}. */

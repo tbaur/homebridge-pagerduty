@@ -33,9 +33,20 @@ function formatStartupReport(input) {
     for (const id of config.heldAlertIds) {
         lines.push(`Alert switch: ${id} held until its entry is fixed; its switches show No Response`);
     }
+    if (config.heldSignals.all) {
+        lines.push('Plugin Signals held until the signals setting is fixed; nothing is sent or removed for any plugin');
+    }
+    for (const plugin of config.heldSignals.plugins) {
+        lines.push(`Signals from ${plugin} held until its entry is fixed; nothing is sent or removed for it`);
+    }
+    for (const refKey of config.heldSignals.signals) {
+        lines.push(`Signal ${refKey} held until its entry is fixed; nothing is sent or removed for it`);
+    }
     if (input.catalog !== undefined) {
         for (const [plugin, written] of signalsByPlugin(input.catalog, config)) {
-            lines.push(signalLine(plugin, written, config));
+            if (!config.heldSignals.all && !config.heldSignals.plugins.includes(plugin)) {
+                lines.push(signalLine(plugin, written, config));
+            }
         }
     }
     for (const accessory of accessories) {
@@ -77,7 +88,8 @@ function signalLine(plugin, written, config) {
         parts.push('not allowed, so nothing is paged');
     }
     else {
-        const muted = written.filter((signal) => (0, config_1.signalSettings)(config, { plugin, signal })?.enabled === false);
+        const muted = written.filter((signal) => !(0, config_1.isSignalHeld)(config, `${plugin}/${signal}`)
+            && (0, config_1.signalSettings)(config, { plugin, signal })?.enabled === false);
         if (muted.length > 0) {
             parts.push(`muted: ${listSignals(muted)}`);
         }

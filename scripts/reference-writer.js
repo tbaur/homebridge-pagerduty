@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// @ts-check
 /**
  * Copyright (c) 2026 tbaur
  *
@@ -45,6 +46,9 @@ const UPSERT = 'INSERT INTO signals (plugin, signal, active, severity, summary, 
  * Open the store the way every writer must: create its directory and file
  * owner-only, keep the busy timeout short (node:sqlite blocks the process
  * while it waits), and run the published schema.
+ *
+ * @param {string} storageDir
+ * @returns {import('node:sqlite').DatabaseSync}
  */
 function openStore(storageDir) {
   const { DatabaseSync } = process.getBuiltinModule('node:sqlite')
@@ -66,6 +70,9 @@ function openStore(storageDir) {
 /**
  * Upsert one signal. Call it when the condition changes, and once per signal
  * at startup with the current state. `active: false` clears it.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {{ plugin: string, signal: string, active: boolean, severity: string, summary: string, updatedAt?: number }} signal
  */
 function writeSignal(db, signal) {
   db.prepare(UPSERT).run(
@@ -81,28 +88,27 @@ function writeSignal(db, signal) {
 module.exports = { SCHEMA, STORE_DIR, INTERFACE_ID, STORE_FILE, openStore, writeSignal }
 
 if (require.main === module) {
-  const { fail, parseFlags, run } = require('./lib/common')
+  const { optionalString, parseFlags, requiredString, run } = require('./lib/common')
   run(async () => {
     const flags = parseFlags(process.argv.slice(2), {
       storage: 'string', plugin: 'string', signal: 'string', clear: 'boolean', severity: 'string', summary: 'string',
     })
-    for (const required of ['storage', 'plugin', 'signal']) {
-      if (flags[required] === undefined) {
-        fail(`--${required} is required`)
-      }
-    }
-    const db = openStore(flags.storage)
+    const storage = requiredString(flags, 'storage')
+    const plugin = requiredString(flags, 'plugin')
+    const signal = requiredString(flags, 'signal')
+    const clear = flags.clear === true
+    const db = openStore(storage)
     try {
       writeSignal(db, {
-        plugin: flags.plugin,
-        signal: flags.signal,
-        active: flags.clear !== true,
-        severity: flags.severity ?? 'warning',
-        summary: flags.summary ?? `${flags.signal} ${flags.clear === true ? 'cleared' : 'raised'}`,
+        plugin,
+        signal,
+        active: !clear,
+        severity: optionalString(flags, 'severity') ?? 'warning',
+        summary: optionalString(flags, 'summary') ?? `${signal} ${clear ? 'cleared' : 'raised'}`,
       })
     } finally {
       db.close()
     }
-    console.log(`${flags.plugin}/${flags.signal}: ${flags.clear === true ? 'cleared' : 'raised'}`)
+    console.log(`${plugin}/${signal}: ${clear ? 'cleared' : 'raised'}`)
   })
 }

@@ -25,7 +25,7 @@ You need **Node.js 22.13 or later, 24 or 26** (the range the plugin declares in 
 npm test              # Build, then Jest with coverage (NODE_ENV=test)
 npm run lint          # Warnings are failures
 npm run lint:fix      # Auto-fix style issues
-npx tsc --noEmit -p tsconfig.test.json  # src + tests
+npm run typecheck     # src, tests and the JavaScript scripts
 ```
 
 The suite never sends an event. It also refuses to run if `PAGERDUTY_ROUTING_KEY` is set in your environment, which stops a half-finished test from paging a real person.
@@ -40,9 +40,9 @@ The suite never sends an event. It also refuses to run if `PAGERDUTY_ROUTING_KEY
 
 ### Making Changes
 
-1. Create a feature branch:
+1. Create a branch named after the Conventional Commit type that the PR title will use, such as `feat/`, `fix/` or `docs/`:
    ```bash
-   git checkout -b feature/your-feature-name
+   git checkout -b fix/short-description
    ```
 2. Make your changes
 3. Add/update tests
@@ -67,7 +67,7 @@ See [RELEASING.md](RELEASING.md#version-bumps) for the full table.
 ## Pull Request Process
 
 1. Update documentation if needed
-2. Ensure CI passes (build, lint, typecheck, tests, `dist/` in sync)
+2. Ensure CI passes (build, lint, `npm run typecheck`, tests, `dist/` in sync)
 3. Request review from maintainers
 
 > `CHANGELOG.md` is generated automatically by release-please from your Conventional Commit and PR titles. Do not edit it by hand. See [RELEASING.md](RELEASING.md).
@@ -87,7 +87,7 @@ Read the invariants in [DEVELOPMENT.md](DEVELOPMENT.md#invariants) first. Three 
 
 - **This pages people.** A bug here either wakes someone for nothing or fails to wake them when it matters. Changes to what is sent belong in `src/state/desired.ts` or `src/state/reconcile.ts`, which are pure and tested table-driven.
 - **The signal schema is a published interface.** Other plugins run that exact text, copied from `docs/SIGNALS.md`, `docs/SIGNALS-AGENT.md` or `scripts/reference-writer.js`. Changing it in a way that breaks a writer means a new interface identifier, and a PR that does so needs to say why. See [Signal store interface](DEVELOPMENT.md#signal-store-interface).
-- **Do not break someone's tiles.** Accessory identity is alert id plus severity. A change that alters the identity of an existing accessory removes it, with its room and automations. If it must, say so explicitly in the PR so it is handled as a migration.
+- **Do not break someone's tiles.** An alert switch's identity is its alert id plus severity, and a signal switch's is its package name plus signal name. A change that alters the identity of an existing accessory removes it, with its room and automations. If it must, say so explicitly in the PR so it is handled as a migration.
 
 ## Reporting Bugs
 

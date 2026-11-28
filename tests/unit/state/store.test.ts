@@ -135,23 +135,51 @@ describe('StateStore', () => {
     expect(written.rejected).toEqual(populated().rejected)
   })
 
-  it('serializes writes so the last snapshot wins', async () => {
+  it('serializes writes, merges the ones that wait, and always ends on the last snapshot', async () => {
+    const order: number[] = []
+    let finishFirst: () => void = () => undefined
+    const store = new StateStore({
+      path,
+      log: fakeLogger(),
+      persistDelivery: true,
+      write: async (_path, value) => {
+        order.push((value as PersistedState).levels.x?.changedAt ?? -1)
+        if (order.length === 1) {
+          await new Promise<void>((resolve) => {
+            finishFirst = resolve
+          })
+        }
+      },
+    })
+    const state = emptyState()
+    state.levels.x = { on: true, changedAt: 1 }
+    void store.save(state)
+    await Promise.resolve()
+    for (const changedAt of [2, 3, 4]) {
+      state.levels.x = { on: true, changedAt }
+      void store.save(state)
+    }
+    finishFirst()
+    await store.flush()
+
+    expect(order).toEqual([1, 4])
+  })
+
+  it('writes a save that arrives after a merged write has started', async () => {
     const order: number[] = []
     const store = new StateStore({
       path,
       log: fakeLogger(),
       persistDelivery: true,
       write: async (_path, value) => {
-        await new Promise((resolve) => setTimeout(resolve, 5))
         order.push((value as PersistedState).levels.x?.changedAt ?? -1)
       },
     })
     const state = emptyState()
-    state.levels.x = { on: true, changedAt: 1 }
-    void store.save(state)
-    state.levels.x = { on: true, changedAt: 2 }
-    void store.save(state)
-    await store.flush()
+    for (const changedAt of [1, 2]) {
+      state.levels.x = { on: true, changedAt }
+      await store.save(state)
+    }
 
     expect(order).toEqual([1, 2])
   })

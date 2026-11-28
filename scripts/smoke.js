@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// @ts-check
 /**
  * Copyright (c) 2026 tbaur
  *
@@ -19,30 +20,74 @@
  *
  * Usage: node scripts/smoke.js [--region us|eu] [--source NAME] [--severity LEVEL] [--raise LEVEL] [--wait SECONDS] [--yes]
  */
-const { ask, fail, parseFlags, requireBuild, resolveRoutingKey, run } = require('./lib/common')
+const { ask, fail, optionalString, parseFlags, requireBuild, resolveRoutingKey, run } = require('./lib/common')
 
+// Types come from the plugin's source; the code that runs is its build.
+/** @typedef {import('../src/types').Severity} Severity */
+/** @typedef {import('../src/state/reconcile').Action} Action */
+/** @typedef {import('../src/state/reconcile').TriggerAction} TriggerAction */
+/** @typedef {typeof import('../src/delivery/events')} EventsModule */
+/** @typedef {typeof import('../src/delivery/http')} HttpModule */
+/** @typedef {typeof import('../src/settings')} SettingsModule */
+/** @typedef {import('./lib/common').Flags} Flags */
+
+/**
+ * @typedef {object} Plan
+ * @property {'us' | 'eu'} region
+ * @property {string} source
+ * @property {Severity} severity
+ * @property {Severity | undefined} raise
+ * @property {number} wait
+ */
+
+/**
+ * @typedef {object} Context
+ * @property {EventsModule['buildEvent']} buildEvent
+ * @property {HttpModule['postJson']} postJson
+ * @property {EventsModule['classifyStatus']} classifyStatus
+ * @property {EventsModule['rejectionReason']} rejectionReason
+ * @property {SettingsModule} settings
+ * @property {string} routingKey
+ * @property {string} source
+ * @property {'us' | 'eu'} region
+ */
+
+/** @type {import('./lib/common').FlagSpec} */
 const FLAGS = { region: 'string', source: 'string', severity: 'string', raise: 'string', wait: 'string', yes: 'boolean' }
+/** @type {readonly Severity[]} */
 const SEVERITIES = ['info', 'warning', 'error', 'critical']
 const DEFAULT_WAIT_SECONDS = 30
 const MAX_WAIT_SECONDS = 600
 
+/**
+ * @param {string | undefined} value
+ * @returns {value is Severity}
+ */
+function isSeverity(value) {
+  return SEVERITIES.some((severity) => severity === value)
+}
+
+/**
+ * @param {Flags} flags
+ * @returns {Plan}
+ */
 function options(flags) {
-  const region = flags.region ?? 'us'
-  const source = flags.source ?? 'homebridge-smoke'
-  const severity = flags.severity ?? 'info'
-  const raise = flags.raise
-  const wait = Number(flags.wait ?? DEFAULT_WAIT_SECONDS)
+  const region = optionalString(flags, 'region') ?? 'us'
+  const source = optionalString(flags, 'source') ?? 'homebridge-smoke'
+  const severity = optionalString(flags, 'severity') ?? 'info'
+  const raise = optionalString(flags, 'raise')
+  const wait = Number(optionalString(flags, 'wait') ?? DEFAULT_WAIT_SECONDS)
   if (region !== 'us' && region !== 'eu') {
-    fail('--region must be us or eu')
+    return fail('--region must be us or eu')
   }
   if (!/^[A-Za-z0-9._-]{1,32}$/.test(source)) {
     fail('--source must be 1-32 letters, digits, dot, underscore or hyphen')
   }
-  if (!SEVERITIES.includes(severity)) {
-    fail(`--severity must be one of ${SEVERITIES.join(', ')}`)
+  if (!isSeverity(severity)) {
+    return fail(`--severity must be one of ${SEVERITIES.join(', ')}`)
   }
-  if (raise !== undefined && SEVERITIES.indexOf(raise) <= SEVERITIES.indexOf(severity)) {
-    fail(`--raise must be a severity above ${severity}: ${SEVERITIES.slice(SEVERITIES.indexOf(severity) + 1).join(', ') || 'none'}`)
+  if (raise !== undefined && (!isSeverity(raise) || SEVERITIES.indexOf(raise) <= SEVERITIES.indexOf(severity))) {
+    return fail(`--raise must be a severity above ${severity}: ${SEVERITIES.slice(SEVERITIES.indexOf(severity) + 1).join(', ') || 'none'}`)
   }
   if (!Number.isInteger(wait) || wait < 0 || wait > MAX_WAIT_SECONDS) {
     fail(`--wait must be a whole number of seconds from 0 to ${MAX_WAIT_SECONDS}`)
@@ -50,6 +95,11 @@ function options(flags) {
   return { region, source, severity, raise, wait }
 }
 
+/**
+ * @param {Plan} plan
+ * @param {string} dedupKey
+ * @returns {string}
+ */
 function describePlan({ region, severity, raise, wait }, dedupKey) {
   const steps = raise === undefined
     ? `then resolves it after ${wait}s`
@@ -57,6 +107,12 @@ function describePlan({ region, severity, raise, wait }, dedupKey) {
   return `\nThis sends a trigger (severity ${severity}) to the ${region.toUpperCase()} Events API as ${dedupKey}, ${steps}.`
 }
 
+/**
+ * @param {string} dedupKey
+ * @param {Severity} severity
+ * @param {string} group
+ * @returns {TriggerAction}
+ */
 function trigger(dedupKey, severity, group) {
   return {
     kind: 'trigger',
@@ -71,6 +127,10 @@ function trigger(dedupKey, severity, group) {
   }
 }
 
+/**
+ * @param {Action} action
+ * @param {Context} context
+ */
 async function send(action, context) {
   const { buildEvent, postJson, classifyStatus, rejectionReason, settings } = context
   const body = buildEvent(action, { routingKey: context.routingKey, source: context.source })
@@ -89,6 +149,10 @@ async function send(action, context) {
   }
 }
 
+/**
+ * @param {number} seconds
+ * @param {string} note
+ */
 async function pause(seconds, note) {
   if (seconds > 0) {
     console.log(`  waiting ${seconds}s; ${note}`)
@@ -96,6 +160,10 @@ async function pause(seconds, note) {
   }
 }
 
+/**
+ * @param {Flags} flags
+ * @returns {Promise<boolean>}
+ */
 async function confirm(flags) {
   if (flags.yes === true) {
     return true
@@ -106,9 +174,9 @@ async function confirm(flags) {
 async function main() {
   const flags = parseFlags(process.argv.slice(2), FLAGS)
   const plan = options(flags)
-  const { buildEvent, classifyStatus, rejectionReason } = requireBuild('delivery/events')
-  const { postJson } = requireBuild('delivery/http')
-  const settings = requireBuild('settings')
+  const { buildEvent, classifyStatus, rejectionReason } = /** @type {EventsModule} */ (requireBuild('delivery/events'))
+  const { postJson } = /** @type {HttpModule} */ (requireBuild('delivery/http'))
+  const settings = /** @type {SettingsModule} */ (requireBuild('settings'))
   const routingKey = await resolveRoutingKey()
 
   const dedupKey = `${plan.source}/smoke-${Date.now()}`
@@ -119,6 +187,7 @@ async function main() {
     return
   }
 
+  /** @type {Context} */
   const context = { buildEvent, postJson, classifyStatus, rejectionReason, settings, routingKey, source: plan.source, region: plan.region }
   await send(trigger(dedupKey, plan.severity, settings.EVENT_GROUP), context)
   await pause(plan.wait, 'the alert should be open in PagerDuty now')

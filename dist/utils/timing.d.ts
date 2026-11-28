@@ -4,25 +4,13 @@
  * Licensed under the Apache License, Version 2.0
  * See LICENSE file for full license text
  *
- * @fileoverview Waiting primitives, in one place so the reference semantics are
- * decided once.
+ * @fileoverview The sender's backoff: how long to wait, and a wait that
+ * shutdown can cut short.
  *
- * The distinction matters and is easy to get wrong. A timer inside an operation
- * somebody is awaiting must keep the event loop alive: an unreferenced timer
- * there lets Node decide the process has nothing left to do and exit while a
- * caller is still waiting for an answer.
- *
- * The opposite applies to a timer nothing is waiting on, such as a reconnect
- * backoff inside a loop that can be cancelled. Those are always cleared rather
- * than merely unreferenced, so shutdown is immediate instead of waiting out a
- * delay that has been rendered pointless.
+ * A backoff timer is always cleared on shutdown rather than merely
+ * unreferenced, so Homebridge stops at once instead of sitting out a delay
+ * that no longer matters.
  */
-/**
- * Wait, keeping the process alive for the duration.
- *
- * For use inside an operation a caller is awaiting.
- */
-export declare function sleep(ms: number): Promise<void>;
 /** A wait that can be abandoned before it elapses. */
 export interface InterruptibleSleep {
     /** Resolves when the delay elapses or {@link interrupt} is called. */
@@ -37,16 +25,6 @@ export interface InterruptibleSleep {
  * loop open once the delay is no longer wanted.
  */
 export declare function interruptibleSleep(ms: number): InterruptibleSleep;
-/** Returned by {@link raceTimeout} when the deadline came first. */
-export declare const TIMED_OUT: unique symbol;
-/**
- * Race work against a deadline, without leaving the timer behind.
- *
- * The work is not cancelled when the deadline wins. That is the caller's
- * decision. The timer is always cleared, so a fast result does not leave a
- * pending timer holding the process open.
- */
-export declare function raceTimeout<T>(work: Promise<T>, ms: number): Promise<T | typeof TIMED_OUT>;
 /**
  * Exponential backoff with full jitter.
  *

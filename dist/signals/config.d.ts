@@ -6,8 +6,15 @@
  *
  * @fileoverview Lookups over the validated `signals` settings.
  */
-import type { ResolvedConfig, ResolvedSignal, SignalRef } from '../types';
+import type { HeldSignals, ResolvedConfig, ResolvedSignal, SignalRef } from '../types';
 type SignalConfig = Pick<ResolvedConfig, 'signalPlugins'>;
+/** Nothing held. */
+export declare function noHeldSignals(): HeldSignals;
+/**
+ * True when a signal's settings are held for an invalid entry, by
+ * `<plugin>/<signal>`. Nothing is sent or removed for a held signal.
+ */
+export declare function isSignalHeld(config: Pick<ResolvedConfig, 'heldSignals'>, refKey: string): boolean;
 /** The plugins allowed to page. */
 export declare function allowedPlugins(config: SignalConfig): string[];
 /**

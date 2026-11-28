@@ -65,7 +65,8 @@ describe('classifyStatus', () => {
   it.each([
     [200, 'delivered'], [202, 'delivered'], [299, 'delivered'],
     [408, 'rateLimited'], [429, 'rateLimited'],
-    [400, 'rejected'], [401, 'rejected'], [404, 'rejected'], [413, 'rejected'],
+    [400, 'rejected'], [413, 'rejected'], [422, 'rejected'],
+    [401, 'refused'], [403, 'refused'], [404, 'refused'], [499, 'refused'],
     [301, 'retry'], [500, 'retry'], [503, 'retry'], [0, 'retry'], [100, 'retry'],
   ])('classifies %p as %p', (code, expected) => {
     expect(classifyStatus(code)).toBe(expected)

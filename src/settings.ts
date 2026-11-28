@@ -75,6 +75,22 @@ export const SIGNAL_INTERFACE_ID = 'signals-2026-10-24'
 /** The published signal store, in {@link SIGNAL_INTERFACE_ID}. */
 export const SIGNAL_STORE_FILE_NAME = 'signals.sqlite'
 
+/**
+ * The lock that keeps a second instance off the same state file, in
+ * {@link DATA_DIR_NAME}. See `state/instance-lock.ts`.
+ */
+export const LOCK_FILE_NAME = 'instance.lock'
+
+/** How often the lock's owner refreshes it, and how often a waiting instance tries again. Policy. */
+export const LOCK_HEARTBEAT_MS = 30_000
+
+/**
+ * A lock not refreshed for this long is stale and may be taken. Policy: four
+ * missed heartbeats, so a busy event loop never loses it, and a crashed owner
+ * whose pid was reused holds up the next start for two minutes at most.
+ */
+export const LOCK_STALE_MS = 120_000
+
 /** Owner-only: alert names and times are nobody else's business. */
 export const PRIVATE_FILE_MODE = 0o600
 
@@ -123,6 +139,19 @@ export const OUTAGE_REWARN_MS = 60 * 60 * 1_000
 /** How often the delivery sensor is re-evaluated while anything is pending. */
 export const DELIVERY_HEALTH_TICK_MS = 5_000
 
+/**
+ * Flap damping. Policy. An alert that has sent {@link FLAP_MAX_TRIGGERS}
+ * triggers within {@link FLAP_WINDOW_MS} sends no more until the oldest of
+ * them is that old. Then its current state goes out.
+ *
+ * One flapping condition must not push the shared sender into PagerDuty's rate
+ * limit, because that backoff delays every other page. Five triggers in ten
+ * minutes has already told on-call that something is wrong. Resolves are
+ * never held.
+ */
+export const FLAP_MAX_TRIGGERS = 5
+export const FLAP_WINDOW_MS = 10 * 60 * 1_000
+
 // --- Signal store ------------------------------------------------------------
 
 /** Poll interval: one `stat` and one `PRAGMA data_version`. Rows are read only on change. */
@@ -144,6 +173,23 @@ export const READER_BUSY_TIMEOUT_MS = 250
  * for one row more, so a read of exactly this many is known to be complete.
  */
 export const MAX_SIGNAL_ROWS = 1_000
+
+/**
+ * Oldest `updated_at` taken as the time a signal changed. Policy.
+ *
+ * A writer that stores seconds rather than milliseconds writes a time in
+ * January 1970. Taken at face value, that time is older than any switch a
+ * person has flipped, so the row could never set the switch again and the
+ * signal would stop paging. Anything older than this is read as "now".
+ */
+export const MAX_SIGNAL_TIME_AGE_MS = 365 * 24 * 60 * 60 * 1_000
+
+/**
+ * How far ahead of the clock an `updated_at` may be before the writer is
+ * named in the log. Policy. Any future time is still read as "now"; this only
+ * keeps ordinary clock jitter out of the log.
+ */
+export const SIGNAL_TIME_SKEW_MS = 60_000
 
 /** Plugins shown under Plugin Signals and accepted in `signals`. */
 export const MAX_SIGNAL_PLUGINS = 20

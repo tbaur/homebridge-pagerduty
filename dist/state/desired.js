@@ -28,13 +28,28 @@ function computeDesired(config, state) {
     }
     for (const refKey of signalRefKeys(config, state)) {
         const ref = (0, schema_1.parseSignalRef)(refKey);
-        const settings = ref === undefined ? undefined : (0, config_1.signalSettings)(config, ref);
+        const settings = ref === undefined || (0, config_1.isSignalHeld)(config, refKey) ? undefined : (0, config_1.signalSettings)(config, ref);
         if (settings?.enabled === true) {
             const target = signalTarget(settings, config.source, state);
             desired.set(target.key, target);
         }
     }
+    for (const refKey of heldSignalRefKeys(config, state)) {
+        const key = `${model_1.SIGNAL_TARGET_PREFIX}${refKey}`;
+        desired.set(key, (0, model_1.heldTarget)(key, refKey));
+    }
     return desired;
+}
+/**
+ * Every signal that state knows about and whose settings are held. Each gets a
+ * held target, so nothing is sent for it, in either direction.
+ */
+function heldSignalRefKeys(config, state) {
+    const delivered = Object.keys(state.delivered)
+        .filter((key) => key.startsWith(model_1.SIGNAL_TARGET_PREFIX))
+        .map((key) => key.slice(model_1.SIGNAL_TARGET_PREFIX.length));
+    const known = [...config.heldSignals.signals, ...Object.keys(state.rowsSeen), ...Object.keys(state.switches), ...delivered];
+    return new Set(known.filter((refKey) => (0, config_1.isSignalHeld)(config, refKey)));
 }
 /** Signals with a row from an allowed plugin, plus signals with a switch but no row yet. */
 function signalRefKeys(config, state) {

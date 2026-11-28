@@ -55,6 +55,29 @@ describe('computeDesired', () => {
     expect(desired.get('alert:broken')!.held).toBe(true)
   })
 
+  it('holds every signal state knows about when its settings could not be read', () => {
+    const state = stateWith({
+      rowsSeen: { 'homebridge-example/door': { active: true, severity: 'warning', summary: 'Door open', changedAt: 3 } },
+      switches: { 'homebridge-example/window': { on: true, changedAt: 3 } },
+      delivered: { 'signal:homebridge-other/leak': { dedupKey: 'homebridge/homebridge-other/leak', severity: 'critical', openedAt: 1 } },
+    })
+    const plugins = [allowedPlugin('homebridge-example')]
+
+    const all = computeDesired(resolvedConfig({ alerts: [], signalPlugins: plugins, heldSignals: { all: true, plugins: [], signals: [] } }), state)
+    expect([...all.values()].map((target) => [target.key, target.held])).toEqual([
+      ['signal:homebridge-example/door', true],
+      ['signal:homebridge-example/window', true],
+      ['signal:homebridge-other/leak', true],
+    ])
+
+    const one = computeDesired(resolvedConfig({
+      alerts: [], signalPlugins: plugins, heldSignals: { all: false, plugins: ['homebridge-other'], signals: ['homebridge-example/door'] },
+    }), state)
+    expect(one.get('signal:homebridge-example/door')!.held).toBe(true)
+    expect(one.get('signal:homebridge-other/leak')!.held).toBe(true)
+    expect(one.get('signal:homebridge-example/window')).toBeUndefined()
+  })
+
   it('makes a row from an allowed plugin a target, using the plugin severity and text by default', () => {
     const config = resolvedConfig({ alerts: [], signalPlugins: [allowedPlugin('homebridge-example')] })
     const state = stateWith({

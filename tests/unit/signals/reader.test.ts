@@ -45,7 +45,7 @@ function reader(options: Partial<ConstructorParameters<typeof SignalReader>[0]> 
 }
 
 /** A writer as another plugin would open it: the published schema, then an upsert. */
-function write(rows: { plugin?: string; signal: string; active: 0 | 1; severity?: string; summary?: string; at?: number }[]): void {
+function write(rows: { plugin?: string; signal: string; active: 0 | 1; severity?: string; summary?: string; at?: number | bigint }[]): void {
   const db = new sqlite.DatabaseSync(path)
   try {
     db.exec(SIGNAL_SCHEMA_SQL)
@@ -104,6 +104,24 @@ describe('SignalReader', () => {
       { plugin: 'homebridge-example', signal: 'door', active: true, severity: 'warning', summary: 'Door open', updatedAt: 10 },
     ])
     expect(subject.poll()).toEqual({ kind: 'unchanged' })
+  })
+
+  it('reads a row whose updated_at is past 2^53 instead of failing every poll', () => {
+    const subject = reader({ allowed: ['homebridge-example', 'homebridge-nanos'] })
+    subject.create()
+    const nanoseconds = 1_800_000_000_000_000_000n
+    write([
+      { signal: 'door', active: 1, at: 10 },
+      { plugin: 'homebridge-nanos', signal: 'leak', active: 1, at: nanoseconds },
+    ])
+
+    const result = rowsOf(subject.poll())
+
+    expect(result.invalidRows).toBe(0)
+    expect(result.rows.map((row) => [row.plugin, row.signal, row.updatedAt])).toEqual([
+      ['homebridge-nanos', 'leak', Number(nanoseconds)],
+      ['homebridge-example', 'door', 10],
+    ])
   })
 
   it('sees a write from another process', () => {
@@ -301,7 +319,7 @@ describe('SignalReader', () => {
       DatabaseSync: class {
         exec(): void {}
         prepare(): unknown {
-          return { get: () => ({ user_version: 1, data_version: 1 }), all: () => [] }
+          return { get: () => ({ user_version: 1, data_version: 1 }), all: () => [], setReadBigInts: () => undefined }
         }
         close(): void {
           throw new Error('close failed')

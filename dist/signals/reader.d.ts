@@ -68,6 +68,14 @@ export declare class SignalReader {
     close(): void;
     private requireConnection;
     private reopen;
+    /**
+     * The allowlisted rows, newest first, one past the cap.
+     *
+     * Integers are read as `bigint`. Without that, `node:sqlite` throws on any
+     * value above 2^53, so one row with `updated_at` in nanoseconds would fail
+     * every poll and freeze every plugin's signals. `validateRow` converts.
+     */
+    private prepareRows;
     private read;
     /** Owner-only on POSIX systems, for the main file and SQLite's two side files. */
     private tightenModes;

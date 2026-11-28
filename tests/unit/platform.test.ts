@@ -10,7 +10,7 @@
  * reach PagerDuty.
  */
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -284,6 +284,16 @@ describe('when configured', () => {
     await fake.shutdown()
   })
 
+  it('echoes the settings in effect at diagnostics start, not the ones typed', async () => {
+    const { fake, log } = create(config({ region: 'EU', options: { diagnosticsInterval: 5, structuredLogs: true } }))
+
+    fake.launch()
+
+    const json = log.calls.find((line) => line.startsWith('info {"msg":"diagnostics.start"'))
+    expect(JSON.parse(json!.slice('info '.length)).config).toEqual(expect.objectContaining({ region: 'us', diagnosticsInterval: 30 }))
+    await fake.shutdown()
+  })
+
   it('pages from a HomeKit write and shows the new state', async () => {
     const { fake } = create(config())
     fake.launch()
@@ -362,6 +372,91 @@ describe('when configured', () => {
     expect(fake.unregistered).toEqual([])
     expect(() => onOf(held).read()).toThrow(FakeHapStatusError)
     expect(log.calls.some((line) => line.startsWith('warn alert freezer is held until fixed'))).toBe(true)
+    await fake.shutdown()
+  })
+
+  it('keeps a held signal\'s switch registered, answering No Response', async () => {
+    const held = cached('Sump', 'signal:homebridge-example/sump-high', { kind: 'signal', signal: { plugin: 'homebridge-example', signal: 'sump-high' } })
+    const signals = { 'homebridge-example': { allow: true, signals: { 'sump-high': { switch: 'yes' } } } }
+    const { fake } = create(config({ signals }), [held])
+
+    fake.launch()
+
+    expect(fake.unregistered).toEqual([])
+    expect(() => onOf(held).read()).toThrow(FakeHapStatusError)
+    await fake.shutdown()
+  })
+
+  it('waits while another live instance holds the storage directory, then starts once it is gone', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate', 'clearImmediate'] })
+    try {
+      const lockPath = join(dir, 'homebridge-pagerduty', 'instance.lock')
+      mkdirSync(join(dir, 'homebridge-pagerduty'), { recursive: true })
+      writeFileSync(lockPath, JSON.stringify({ pid: process.ppid, heartbeatAt: Date.now() }))
+      const restored = cached('Zone One Leak', 'alert:leak:critical', { kind: 'alert', alertId: 'leak', severity: 'critical' })
+      const { fake, log } = create(config(), [restored])
+
+      fake.launch()
+      expect(log.calls.filter((line) => line.startsWith('error'))).toEqual([
+        `error another homebridge-pagerduty instance (pid ${process.ppid}) is using this storage directory. `
+        + 'Only one may run per Homebridge install; this one waits, and its accessories show No Response',
+      ])
+      expect(() => onOf(restored).read()).toThrow(FakeHapStatusError)
+
+      jest.advanceTimersByTime(30_000)
+      expect(log.calls).not.toContain('info Platform ready')
+
+      rmSync(lockPath)
+      jest.advanceTimersByTime(30_000)
+      expect(log.calls).toContain('info the other instance is gone; starting')
+      expect(log.calls.at(-1)).toBe('info Platform ready')
+      expect(onOf(restored).read()).toBe(false)
+      expect(JSON.parse(readFileSync(lockPath, 'utf8'))).toEqual(expect.objectContaining({ pid: process.pid }))
+
+      await fake.shutdown()
+      // The lock goes last, after the settings screen's final write.
+      for (let attempt = 0; attempt < 1_000 && existsSync(lockPath); attempt += 1) {
+        await new Promise((resolve) => setImmediate(resolve))
+      }
+      expect(existsSync(lockPath)).toBe(false)
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
+  it('says once when another instance takes the lock, and keeps going when the heartbeat fails', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate', 'clearImmediate'] })
+    try {
+      const lockPath = join(dir, 'homebridge-pagerduty', 'instance.lock')
+      const { fake, log } = create(config())
+      fake.launch()
+
+      writeFileSync(lockPath, JSON.stringify({ pid: process.ppid, heartbeatAt: Date.now() }))
+      jest.advanceTimersByTime(60_000)
+      expect(log.calls.filter((line) => line.startsWith('error'))).toEqual([
+        `error another homebridge-pagerduty instance (pid ${process.ppid}) took this storage directory's lock. `
+        + 'Two instances overwrite each other\'s state; stop one of them',
+      ])
+
+      rmSync(lockPath)
+      mkdirSync(lockPath)
+      jest.advanceTimersByTime(30_000)
+      expect(log.calls.some((line) => line.startsWith('debug instance lock heartbeat failed'))).toBe(true)
+      rmSync(lockPath, { recursive: true })
+      await fake.shutdown()
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
+  it('starts without the lock when it cannot be checked, so the real cause is reported', async () => {
+    writeFileSync(join(dir, 'homebridge-pagerduty'), 'in the way')
+    const { fake, log } = create(config())
+
+    fake.launch()
+
+    expect(log.calls.some((line) => line.startsWith('warn instance lock could not be checked'))).toBe(true)
+    expect(log.calls.some((line) => line.startsWith('error saved state could not be loaded'))).toBe(true)
     await fake.shutdown()
   })
 

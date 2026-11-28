@@ -23,16 +23,20 @@ What the plugin does, and what it does not do.
 
 - ✅ Desired and accepted state both saved, so a restart resumes where it stopped
 - ✅ Current state sent after an outage, never a backlog
-- ✅ Rejected events not resent in a loop
+- ✅ Rejected events not resent in a loop, and a `4xx` that PagerDuty does not send retried rather than dropped
 - ✅ Backoff of minutes on rate limits, with `Retry-After` honored
-- ✅ Invalid alert entries held, not removed
+- ✅ Flap damping: an alert that pages 5 times in 10 minutes waits, so it cannot rate-limit everyone else's pages
+- ✅ New pages sent before summary updates
+- ✅ Invalid alert entries and unreadable signal settings held, not removed
+- ✅ One instance per install, enforced by a lock file
 - ✅ Integration key changes detected, with the orphaned alerts named
 - ✅ A resolve for every alert that might be open after the state file is lost
-- ✅ Signal store read errors never treated as a clear
+- ✅ Signal store read errors never treated as a clear, and one bad row never blocks the rest
+- ✅ HomeKit names checked, and fixed with a warning, so the Home app accepts every accessory
 
 ## Quality
 
-- ✅ Strict TypeScript with `noUncheckedIndexedAccess`
+- ✅ Strict TypeScript with `noUncheckedIndexedAccess`, and type-checked JavaScript scripts
 - ✅ 90% coverage gate
 - ✅ No runtime dependencies
 - ✅ Opt-in diagnostics heartbeat with optional JSON lines

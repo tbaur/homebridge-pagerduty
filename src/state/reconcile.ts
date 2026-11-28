@@ -21,6 +21,12 @@
  *   PagerDuty never lowers an alert, and the plugin does not pretend it can.
  * - A held (invalid) config entry: nothing, in either direction.
  * - An action whose hash matches an outstanding rejection: not resent.
+ * - A trigger for a target that is flapping (see `damped`): held until the
+ *   flapping stops counting. Resolves are never held.
+ *
+ * Send order: resolves, then new alerts and severity raises, then summary
+ * updates, each group by key. A summary update tells on-call nothing new, so
+ * it never waits in front of a page.
  */
 
 import { createHash } from 'node:crypto'
@@ -62,10 +68,12 @@ export type Action = TriggerAction | ResolveAction
 
 /** Every gap, sorted by what may happen to it. */
 export interface Plan {
-  /** In send order: resolves first, then triggers, each by key. */
+  /** In send order: resolves, then opens and raises, then summary updates, each by key. */
   sendable: Action[]
   /** Target keys with a trigger held by maintenance. */
   heldByMaintenance: string[]
+  /** Target keys with a trigger held because the target is flapping. */
+  damped: string[]
   /** Target keys whose gap matches an outstanding rejection. */
   rejected: string[]
 }
@@ -76,6 +84,8 @@ export interface ReconcileInput {
   delivered: Readonly<Record<string, DeliveredRecord>>
   rejected: Readonly<Record<string, RejectedRecord>>
   maintenanceOn: boolean
+  /** Target keys that have sent too many triggers recently. Their triggers wait. */
+  damped: ReadonlySet<string>
   hashContext: HashContext
 }
 
@@ -105,8 +115,9 @@ export function actionHash(
 export function reconcile(input: ReconcileInput): Plan {
   const keys = [...new Set([...input.desired.keys(), ...Object.keys(input.delivered)])].sort()
   const resolves: Action[] = []
-  const triggers: Action[] = []
-  const plan: Plan = { sendable: [], heldByMaintenance: [], rejected: [] }
+  const pages: Action[] = []
+  const updates: Action[] = []
+  const plan: Plan = { sendable: [], heldByMaintenance: [], damped: [], rejected: [] }
   for (const key of keys) {
     const target = input.desired.get(key)
     const action = gapFor(key, target, input)
@@ -115,17 +126,26 @@ export function reconcile(input: ReconcileInput): Plan {
     }
     if (input.rejected[key]?.desiredHash === action.hash) {
       plan.rejected.push(key)
-    } else if (action.kind === 'trigger' && input.maintenanceOn && target?.bypassMaintenance !== true) {
+    } else if (action.kind === 'resolve') {
+      resolves.push(action)
+    } else if (input.maintenanceOn && target?.bypassMaintenance !== true) {
       plan.heldByMaintenance.push(key)
+    } else if (input.damped.has(key)) {
+      plan.damped.push(key)
     } else {
-      (action.kind === 'resolve' ? resolves : triggers).push(action)
+      (isSummaryUpdate(action, input.delivered[key]) ? updates : pages).push(action)
     }
   }
-  plan.sendable = [...resolves, ...triggers]
+  plan.sendable = [...resolves, ...pages, ...updates]
   return plan
 }
 
-function gapFor(key: string, target: DesiredTarget | undefined, input: ReconcileInput): Action | undefined {
+/** A trigger that only changes the title of an alert already open at that severity. */
+function isSummaryUpdate(action: TriggerAction, delivered: DeliveredRecord | undefined): boolean {
+  return delivered !== undefined && delivered.dedupKey === action.dedupKey && delivered.severity === action.severity
+}
+
+function gapFor(key: string, target: DesiredTarget | undefined, input: ReconcileInput): ResolveAction | TriggerAction | undefined {
   if (target?.held === true) {
     return undefined
   }

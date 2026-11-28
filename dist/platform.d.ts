@@ -17,8 +17,13 @@
  * itself and leaves cached accessories registered, so HomeKit shows No
  * Response instead of losing the rooms built on them. Only a usable config
  * unregisters anything: an alert switch when its alert `id` is removed, and a
- * signal switch when its box is unchecked, its signal is muted, or its plugin
- * is no longer allowed.
+ * signal switch when its box is unchecked, its signal is muted, its plugin is
+ * no longer allowed, or it falls past the switch cap. A held alert or held
+ * signal keeps its accessories.
+ *
+ * It also takes the storage directory's instance lock before it starts, so a
+ * second copy of the plugin in another child bridge waits instead of sharing
+ * the state file.
  */
 import type { API, DynamicPlatformPlugin, Logging, PlatformAccessory, PlatformConfig } from 'homebridge';
 import { type AccessoryHost } from './devices';
@@ -30,27 +35,46 @@ export declare class PagerDutyPlatform implements DynamicPlatformPlugin, Accesso
     readonly pluginVersion: string;
     private readonly restored;
     private readonly handlers;
-    private readonly diagnostics;
+    /** Created once the config is known to be usable; diagnostics report only a running platform. */
+    private diagnostics;
     private controller;
     private schemaWriter;
     private config;
     private diagnosticsTimer;
+    private lock;
+    /** The heartbeat while this instance holds the lock, or the retry while it waits for it. */
+    private lockTimer;
     private lastDiagnosticsHealth;
     constructor(log: Logging, platformConfig: PlatformConfig, api: API);
     get hap(): API['hap'];
     /** Homebridge hands back every accessory it restored from its cache. */
     configureAccessory(accessory: PlatformAccessory): void;
+    /**
+     * Start once this instance holds the storage directory's lock. While another
+     * live instance holds it, keep the cached accessories at No Response and try
+     * again on every heartbeat.
+     */
     private start;
+    /**
+     * True when this instance may start. A file system error lets it start: the
+     * state file would hit the same error and disable the platform with a clear
+     * reason, and failing closed here would only hide that reason.
+     */
+    private tryLock;
+    private run;
     /** Keep the Plugin Signals section of the settings screen in line with the signal store. */
     private startSettingsScreen;
+    /** Refresh the lock, and say so once if another instance has written over it. */
+    private startHeartbeat;
     private stop;
     /** Keep cached accessories registered, answering No Response. */
     private keepRestoredUnavailable;
     /**
      * Bring the registered accessory set in line with configuration.
      *
-     * Accessories of a held alert are neither adopted nor removed: they stay
-     * registered and answer No Response until the entry is fixed.
+     * Accessories of a held alert or a held signal are neither adopted nor
+     * removed: they stay registered and answer No Response until the entry is
+     * fixed.
      *
      * Returns which accessories were created and which were renamed, for the
      * startup report.

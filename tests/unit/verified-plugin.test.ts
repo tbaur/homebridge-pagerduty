@@ -14,10 +14,10 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
-import { PLUGIN_SIGNALS_TITLE } from '../../src/dynamic-schema'
+import { HOMEKIT_NAME_HINT, PLUGIN_SIGNALS_TITLE } from '../../src/dynamic-schema'
 import * as settings from '../../src/settings'
 import { SEVERITIES } from '../../src/types'
-import { ALERT_ID_PATTERN, ROUTING_KEY_PATTERN, SOURCE_PATTERN } from '../../src/utils/validators'
+import { ALERT_ID_PATTERN, HOMEKIT_NAME_PATTERN, homeKitName, ROUTING_KEY_PATTERN, SOURCE_PATTERN } from '../../src/utils/validators'
 
 interface SchemaNode {
   type?: string
@@ -190,6 +190,29 @@ describe('config.schema.json', () => {
     expect(alertItem.properties!.id!.pattern).toBe(ALERT_ID_PATTERN.source)
     expect(props.region!.enum).toEqual(['us', 'eu'])
     expect(levelItem.properties!.severity!.enum).toEqual([...SEVERITIES])
+  })
+
+  it('flags HomeKit names on the settings screen the way the validator judges them, with or without the u flag', () => {
+    // The hint cannot tell non-ASCII punctuation from letters without the u
+    // flag, so it lets some through; the validator cleans those on load.
+    const names = ['Leak', "Kid's Room", 'Pump (B) 2', 'Ünter Grund', 'A', 'Sump!', '#1', ' Leak', 'Leak ', '(x)', 'a*b']
+    for (const pattern of [props.maintenance!.properties!.name!.pattern, props.options!.properties!.deliveryFaultSensorName!.pattern]) {
+      expect(pattern).toBe(HOMEKIT_NAME_HINT)
+    }
+    for (const flags of ['', 'u']) {
+      const hint = new RegExp(HOMEKIT_NAME_HINT, flags)
+      for (const name of names) {
+        expect([name, hint.test(name)]).toEqual([name, HOMEKIT_NAME_PATTERN.test(name)])
+      }
+    }
+  })
+
+  it('lets the alert prefix end in punctuation, because the severity follows it', () => {
+    const prefix = new RegExp(alertItem.properties!.name!.pattern!, 'u')
+
+    expect(prefix.test('Sump (basement)')).toBe(true)
+    expect(prefix.test('#1 Freezer')).toBe(false)
+    expect(HOMEKIT_NAME_PATTERN.test(`${homeKitName('Sump (basement)')} Critical`)).toBe(true)
   })
 
   it('uses the validator\'s ranges', () => {

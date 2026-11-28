@@ -5,6 +5,10 @@
     // trees; `rootDir` must widen to the repo for the tests to be in scope.
     "noEmit": true,
     "rootDir": ".",
+    // ts-jest compiles with these options. Without source maps, coverage
+    // reports compiled line numbers against the TypeScript source, so the
+    // "Uncovered Line #s" column points at the wrong lines.
+    "sourceMap": true,
     // Test scaffolding is not penalized for unused bindings.
     "noUnusedLocals": false,
     "noUnusedParameters": false,

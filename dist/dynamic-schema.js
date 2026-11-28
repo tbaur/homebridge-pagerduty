@@ -17,7 +17,7 @@
  * value, never a title or description, which Config UI X renders as markup.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.DynamicSchemaWriter = exports.PLUGIN_SIGNALS_TITLE = void 0;
+exports.DynamicSchemaWriter = exports.HOMEKIT_NAME_HINT = exports.PLUGIN_SIGNALS_TITLE = void 0;
 exports.buildDynamicSchema = buildDynamicSchema;
 const node_fs_1 = require("node:fs");
 const node_path_1 = require("node:path");
@@ -31,6 +31,14 @@ exports.PLUGIN_SIGNALS_TITLE = 'Plugin Signals';
 /** Bootstrap classes that Config UI X loads. A box per plugin and a rule per signal show what belongs to what. */
 const PLUGIN_FIELDSET_CLASS = 'border rounded px-3 pt-3 pb-0 mb-3';
 const SIGNAL_FIELDSET_CLASS = 'border-start border-2 ps-3 mb-2';
+/**
+ * The settings screen's check for a HomeKit name. A hint only: the validator
+ * cleans whatever is saved. Written without `\p{...}`, because a form library
+ * may compile it without the `u` flag, so `\u00AA-\uFFFF` stands in for
+ * letters outside ASCII. Matches `pattern` on the names in `config.schema.json`,
+ * which a test checks.
+ */
+exports.HOMEKIT_NAME_HINT = "^[A-Za-z0-9\\u00AA-\\uFFFF](?:[A-Za-z0-9\\u00AA-\\uFFFF '&!._:;()/,-]*[A-Za-z0-9\\u00AA-\\uFFFF])?$";
 /** Highest first, matching the severity menu on a HomeKit alert. */
 const SEVERITY_CHOICES = [...types_1.SEVERITIES].reverse().map((severity) => ({
     value: severity,
@@ -167,8 +175,9 @@ function signalSchema(signal) {
                 title: 'Switch Name',
                 type: 'string',
                 maxLength: settings_1.MAX_NAME_LENGTH,
+                pattern: exports.HOMEKIT_NAME_HINT,
                 default: (0, schema_1.defaultSignalSwitchName)(signal.signal),
-                description: 'The name that HomeKit shows. You can rename it at any time, and it keeps its room and automations.',
+                description: 'The name that HomeKit shows. Start and end it with a letter or digit. You can rename it at any time, and it keeps its room and automations.',
             },
         },
     };

@@ -41,6 +41,12 @@ class StateStore {
     write;
     chain = Promise.resolve();
     /**
+     * The snapshot the next queued write will take, while that write has not
+     * started. A later save replaces it, so a burst of changes costs one write
+     * after the one in progress, not one each.
+     */
+    queued;
+    /**
      * What a dry-run save puts back. Delivery and the key fingerprint are loaded
      * from disk. {@link retainDelivered} can add resolve-sweep records on top,
      * because those are work the next real start still has to do.
@@ -97,15 +103,26 @@ class StateStore {
     }
     /**
      * Persist a snapshot. Writes are serialized, so the file always ends up
-     * holding the most recent one. Never rejects: a failed write is logged, and
-     * the next change writes the whole state again.
+     * holding the most recent one. Saves that arrive while a write is in progress
+     * are merged: only the newest of them is written next, because each one
+     * holds the whole state. Never rejects: a failed write is logged, and the
+     * next change writes the whole state again.
      */
     save(state) {
         const snapshot = this.options.persistDelivery
             ? structuredClone(state)
             : { ...structuredClone(state), ...structuredClone(this.diskBook) };
+        if (this.queued !== undefined) {
+            this.queued = snapshot;
+            return this.chain;
+        }
+        this.queued = snapshot;
         this.chain = this.chain
-            .then(() => this.write(this.options.path, snapshot, settings_1.PRIVATE_FILE_MODE))
+            .then(() => {
+            const next = this.queued ?? snapshot;
+            this.queued = undefined;
+            return this.write(this.options.path, next, settings_1.PRIVATE_FILE_MODE);
+        })
             .catch((error) => {
             this.options.log.error(`state file could not be written: ${(0, errors_1.describeError)(error)}`);
         });

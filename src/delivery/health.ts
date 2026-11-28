@@ -63,9 +63,4 @@ export class DeliveryHealth {
     }
     return causes
   }
-
-  /** True when {@link causes} is not empty. */
-  isFault(input: { plan: Plan; now: number; storeUnreadableSince: number | null }): boolean {
-    return this.causes(input).length > 0
-  }
 }

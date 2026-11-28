@@ -16,21 +16,26 @@ import {
   formatHealthTransitionLine,
   formatReasons,
 } from '../../../src/diagnostics/format'
-import type { DeliveryGauges, PagerDutyPlatformConfig } from '../../../src/types'
+import type { DeliveryGauges } from '../../../src/types'
+import { alert, allowedPlugin, resolvedConfig } from '../../helpers/config'
 import { FAKE_ROUTING_KEY } from '../../helpers/secrets'
 
 const HEALTHY: DeliveryGauges = {
-  openAlerts: 1, pending: 0, heldByMaintenance: 0, rejected: 0, deliveryFault: false, storeOk: null, outage: false,
+  openAlerts: 1, pending: 0, heldByMaintenance: 0, damped: 0, rejected: 0, deliveryFault: false, storeOk: null, outage: false,
 }
 
-const CONFIG: PagerDutyPlatformConfig = {
-  platform: 'PagerDuty',
-  routingKey: FAKE_ROUTING_KEY,
-  alerts: [{ id: 'leak', name: 'Zone One Leak', summary: 'Water detected' }],
-  signals: { 'homebridge-example': { allow: true }, 'homebridge-other': { allow: false } },
-  maintenance: { switch: true },
-  options: { diagnosticsInterval: 60 },
-}
+const CONFIG = resolvedConfig({
+  alerts: [alert()],
+  heldAlertIds: ['broken'],
+  signalPlugins: [allowedPlugin('homebridge-example'), { plugin: 'homebridge-other', allow: false, signals: [] }],
+  options: {
+    deliveryFaultSensor: true,
+    deliveryFaultSensorName: 'PagerDuty Delivery',
+    dryRun: false,
+    diagnosticsInterval: 60,
+    structuredLogs: false,
+  },
+})
 
 function collector(clock = { now: 0 }): DiagnosticsCollector {
   return new DiagnosticsCollector({ pluginVersion: '1.2.3', config: CONFIG, now: () => clock.now })
@@ -92,9 +97,12 @@ describe('DiagnosticsCollector', () => {
     expect(snapshot.config).toEqual({
       routingKey: true,
       region: 'us',
+      source: 'homebridge',
       alerts: 1,
+      heldAlerts: 1,
       maintenanceSwitch: true,
       signalPluginsAllowed: 1,
+      signalsHeld: false,
       deliveryFaultSensor: true,
       dryRun: false,
       diagnosticsInterval: 60,
@@ -105,10 +113,13 @@ describe('DiagnosticsCollector', () => {
     expect(text).not.toContain('Zone One Leak')
   })
 
-  it('echoes an empty config without failing', () => {
-    const subject = new DiagnosticsCollector({ pluginVersion: '1', config: { platform: 'PagerDuty' } })
+  it('echoes the values in effect, not the values typed', () => {
+    const subject = new DiagnosticsCollector({
+      pluginVersion: '1',
+      config: resolvedConfig({ heldSignals: { all: false, plugins: ['homebridge-x'], signals: [] } }),
+    })
 
-    expect(subject.snapshot('x', HEALTHY).config).toEqual(expect.objectContaining({ routingKey: false, alerts: 0, signalPluginsAllowed: 0 }))
+    expect(subject.snapshot('x', HEALTHY).config).toEqual(expect.objectContaining({ diagnosticsInterval: 0, signalsHeld: true }))
   })
 })
 
