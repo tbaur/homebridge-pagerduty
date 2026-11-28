@@ -24,20 +24,23 @@ import {
   DATA_DIR_NAME,
   DELIVERY_HEALTH_TICK_MS,
   EVENTS_URLS,
+  FLAP_MAX_TRIGGERS,
+  FLAP_WINDOW_MS,
   MAX_RESPONSE_BYTES,
   OUTAGE_REWARN_MS,
   REQUEST_TIMEOUT_MS,
   SIGNAL_INTERFACE_ID,
   SIGNAL_POLL_MS,
+  SIGNAL_STORE_FAULT_AFTER_MS,
   SIGNAL_STORE_FILE_NAME,
   STATE_FILE_NAME,
 } from './settings'
-import { allowedPlugins, signalSwitches } from './signals/config'
+import { allowedPlugins, isSignalHeld, isSwitchHeld, signalSwitches } from './signals/config'
 import { signalRefKey } from './signals/schema'
 import { SignalReader, type PollResult } from './signals/reader'
 import { computeDesired } from './state/desired'
 import type { PersistedState } from './state/model'
-import { alertTargetKey, isSignalSwitchOn, levelKey } from './state/model'
+import { alertTargetKey, isSignalSwitchOn, levelKey, SIGNAL_TARGET_PREFIX } from './state/model'
 import {
   applyKeyChange,
   applyLevelWrite,
@@ -79,7 +82,7 @@ export interface ControllerOptions {
   onRequest?: (durationMs: number, ok: boolean) => void
 }
 
-const EMPTY_PLAN: Plan = { sendable: [], heldByMaintenance: [], rejected: [] }
+const EMPTY_PLAN: Plan = { sendable: [], heldByMaintenance: [], damped: [], rejected: [] }
 
 /** Owns desired and delivered state and keeps PagerDuty in line with it. */
 export class AlertController {
@@ -98,6 +101,12 @@ export class AlertController {
   private readonly catalogListeners: (() => void)[] = []
   private readonly abort = new AbortController()
   private readonly knownForeignWriters = new Set<string>()
+  /** Plugins already named for writing an `updated_at` that is not Unix milliseconds. */
+  private readonly knownBadClocks = new Set<string>()
+  /** When each target's recent triggers were accepted, oldest first. In memory only. */
+  private readonly recentTriggers = new Map<string, number[]>()
+  /** Damped targets already named in the log. */
+  private readonly dampedWarned = new Set<string>()
   private readonly outageGapKeys = new Set<string>()
   private state: PersistedState | undefined
   private plan: Plan = EMPTY_PLAN
@@ -116,6 +125,7 @@ export class AlertController {
     deadline?: ReturnType<typeof setTimeout>
     poll?: ReturnType<typeof setInterval>
     health?: ReturnType<typeof setInterval>
+    damping?: ReturnType<typeof setTimeout>
   } = {}
 
   constructor(options: ControllerOptions) {
@@ -169,7 +179,11 @@ export class AlertController {
       this.pendingRowSweep = this.allowed.length > 0
       this.retainSweep()
     }
-    pruneSignals(state, { allowed: this.allowed, switches: new Set(this.switches.keys()) })
+    pruneSignals(state, {
+      allowed: this.allowed,
+      switches: new Set(this.switches.keys()),
+      held: (refKey) => isSwitchHeld(this.config, refKey),
+    })
     this.forgetRemovedAlerts()
     if (state.maintenance.on && !this.config.maintenance.switch) {
       applyMaintenance(state, { on: false, at: this.now(), maxMinutes: this.config.maintenance.maxMinutes })
@@ -190,6 +204,7 @@ export class AlertController {
     clearTimeout(this.timers.deadline)
     clearInterval(this.timers.poll)
     clearInterval(this.timers.health)
+    clearTimeout(this.timers.damping)
     this.abort.abort()
     await this.sender.stop()
     this.reader?.close()
@@ -280,6 +295,7 @@ export class AlertController {
       openAlerts: Object.keys(this.requireState().delivered).length,
       pending: this.plan.sendable.length,
       heldByMaintenance: this.plan.heldByMaintenance.length,
+      damped: this.plan.damped.length,
       rejected: this.plan.rejected.length,
       deliveryFault: this.fault,
       storeOk: this.allowed.length === 0 ? null : this.storeUnreadableSince === null,
@@ -297,11 +313,14 @@ export class AlertController {
 
   private reconcileNow(): Plan {
     const state = this.requireState()
+    const now = this.now()
+    const damped = this.dampedKeys(now)
     const plan = reconcile({
       desired: computeDesired(this.config, state),
       delivered: state.delivered,
       rejected: state.rejected,
       maintenanceOn: state.maintenance.on,
+      damped,
       hashContext: {
         routingKeyFingerprint: state.routingKeyFingerprint ?? '',
         region: this.config.region,
@@ -309,7 +328,8 @@ export class AlertController {
       },
     })
     this.pruneRejections(plan)
-    this.health.observe(plan, this.now())
+    this.noteDamping(plan, damped, now)
+    this.health.observe(plan, now)
     if (this.sender.inOutage) {
       for (const action of plan.sendable) {
         if (action.kind === 'trigger') {
@@ -357,6 +377,7 @@ export class AlertController {
   private recordDelivered(action: Action): void {
     const state = this.requireState()
     if (action.kind === 'trigger') {
+      this.recentTriggers.set(action.key, [...(this.recentTriggers.get(action.key) ?? []), this.now()])
       const existing = state.delivered[action.key]
       state.delivered[action.key] = {
         dedupKey: action.dedupKey,
@@ -392,6 +413,62 @@ export class AlertController {
     }
     this.outageGapKeys.clear()
     return count
+  }
+
+  // --- Flap damping ----------------------------------------------------------------
+
+  /** Targets that sent {@link FLAP_MAX_TRIGGERS} triggers within the window. Forgets older triggers. */
+  private dampedKeys(now: number): Set<string> {
+    const damped = new Set<string>()
+    for (const [key, times] of this.recentTriggers) {
+      const recent = times.filter((time) => now - time < FLAP_WINDOW_MS)
+      if (recent.length === 0) {
+        this.recentTriggers.delete(key)
+        continue
+      }
+      this.recentTriggers.set(key, recent)
+      if (recent.length >= FLAP_MAX_TRIGGERS) {
+        damped.add(key)
+      }
+    }
+    return damped
+  }
+
+  /** When a damped target's count falls below the limit: its oldest counted trigger leaves the window. */
+  private dampingEndsAt(key: string): number {
+    const times = this.recentTriggers.get(key) ?? []
+    return (times[times.length - FLAP_MAX_TRIGGERS] ?? 0) + FLAP_WINDOW_MS
+  }
+
+  /**
+   * Warn once per spell of damping, and wake the sender when the first one
+   * ends. A spell lasts until the target's window clears, not until its held
+   * trigger goes away: a flapping alert closes and reopens within one spell,
+   * and must not warn each time.
+   */
+  private noteDamping(plan: Plan, damped: ReadonlySet<string>, now: number): void {
+    for (const key of this.dampedWarned) {
+      if (!damped.has(key)) {
+        this.dampedWarned.delete(key)
+      }
+    }
+    let soonest: number | undefined
+    for (const key of plan.damped) {
+      const endsAt = this.dampingEndsAt(key)
+      soonest = Math.min(soonest ?? endsAt, endsAt)
+      if (!this.dampedWarned.has(key)) {
+        this.dampedWarned.add(key)
+        const minutes = Math.max(1, Math.ceil((endsAt - now) / 60_000))
+        this.log.warn(`${forLog(this.labelFor(key))}: ${FLAP_MAX_TRIGGERS} triggers in ${FLAP_WINDOW_MS / 60_000} min; `
+          + `holding new triggers for up to ${minutes} min, then sending the current state. Resolves still go out`)
+      }
+    }
+    clearTimeout(this.timers.damping)
+    this.timers.damping = undefined
+    if (soonest !== undefined && !this.stopped) {
+      this.timers.damping = setTimeout(() => this.kick(), Math.max(0, soonest - now))
+      this.timers.damping.unref()
+    }
   }
 
   // --- Timers --------------------------------------------------------------------
@@ -542,7 +619,8 @@ export class AlertController {
 
   private applySignalRows(result: Extract<PollResult, { kind: 'rows' }>): void {
     for (const entry of result.catalog) {
-      if (!this.allowed.includes(entry.plugin) && !this.knownForeignWriters.has(entry.plugin)) {
+      const named = this.knownForeignWriters.has(entry.plugin) || isSignalHeld(this.config, signalRefKey(entry))
+      if (!this.allowed.includes(entry.plugin) && !named) {
         this.knownForeignWriters.add(entry.plugin)
         this.log.info(`signal store: ${forLog(entry.plugin)} writes signals; allow it under Plugin Signals to page for it`)
       }
@@ -558,9 +636,10 @@ export class AlertController {
       rows: result.rows,
       complete: result.complete,
       allowed: this.allowed,
-      switches: new Set(this.switches.keys()),
+      switches: this.drivenSwitches(state),
       now: this.now(),
     })
+    this.reportBadClocks(applied.timeOutOfRange)
     const swept = this.pendingRowSweep && this.sweepClosedRows()
     this.pendingRowSweep = false
     if (swept) {
@@ -575,11 +654,37 @@ export class AlertController {
     }
   }
 
+  /**
+   * Switches a row change sets: every configured switch, plus a held switch
+   * that still has saved state, which keeps following its row as before.
+   */
+  private drivenSwitches(state: PersistedState): Set<string> {
+    const held = Object.keys(state.switches).filter((refKey) => isSwitchHeld(this.config, refKey))
+    return new Set([...this.switches.keys(), ...held])
+  }
+
+  /** Name each plugin once whose `updated_at` had to be replaced by the clock. */
+  private reportBadClocks(refKeys: readonly string[]): void {
+    for (const key of refKeys) {
+      const plugin = key.slice(0, key.lastIndexOf('/'))
+      if (!this.knownBadClocks.has(plugin)) {
+        this.knownBadClocks.add(plugin)
+        this.log.info(`signal store: ${forLog(plugin)} wrote an updated_at that is not a time in Unix milliseconds; using the time it was read`)
+      }
+    }
+  }
+
+  /**
+   * A busy store is routine and logs at debug, until it has been busy long
+   * enough to open the delivery sensor. Then it warns like any other cause, so
+   * the sensor never opens without a line that says why.
+   */
   private noteStoreUnavailable(reason: string): void {
     const now = this.now()
     this.storeUnreadableSince ??= now
     const line = `signal store unavailable (${reason}); keeping the last rows read`
-    if (reason !== 'busy' && now - this.lastStoreWarnAt >= OUTAGE_REWARN_MS) {
+    const quietBusy = reason === 'busy' && now - this.storeUnreadableSince < SIGNAL_STORE_FAULT_AFTER_MS
+    if (!quietBusy && now - this.lastStoreWarnAt >= OUTAGE_REWARN_MS) {
       this.lastStoreWarnAt = now
       this.log.warn(line)
     } else {
@@ -641,7 +746,7 @@ export class AlertController {
     const desired = computeDesired(this.config, state)
     let swept = false
     for (const target of desired.values()) {
-      if (target.key.startsWith('signal:') && !target.open && state.delivered[target.key] === undefined) {
+      if (target.key.startsWith(SIGNAL_TARGET_PREFIX) && !target.open && !target.held && state.delivered[target.key] === undefined) {
         state.delivered[target.key] = { dedupKey: target.dedupKey, severity: 'info', openedAt: this.now() }
         swept = true
       }

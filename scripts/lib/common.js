@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Copyright (c) 2026 tbaur
  *
@@ -20,7 +21,15 @@ const path = require('node:path')
 /** The shape the plugin validates. */
 const ROUTING_KEY_PATTERN = /^[A-Za-z0-9]{32}$/
 
-/** Print a message and exit non-zero. Scripts are tools, not libraries. */
+/** @typedef {Record<string, 'string' | 'boolean'>} FlagSpec */
+/** @typedef {Record<string, string | boolean | undefined>} Flags */
+
+/**
+ * Print a message and exit non-zero. Scripts are tools, not libraries.
+ *
+ * @param {string} message
+ * @returns {never}
+ */
 function fail(message) {
   console.error(`error: ${message}`)
   process.exit(1)
@@ -32,8 +41,13 @@ function fail(message) {
  * Unknown keys are rejected rather than ignored, so a typo cannot silently
  * leave the default in place. Neither a stray token nor an unknown flag is
  * echoed: either may be a key pasted where it does not belong.
+ *
+ * @param {readonly string[]} argv
+ * @param {FlagSpec} known
+ * @returns {Flags}
  */
 function parseFlags(argv, known) {
+  /** @type {Flags} */
   const flags = {}
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index]
@@ -59,21 +73,54 @@ function parseFlags(argv, known) {
 }
 
 /**
+ * The value of a `--flag value` option that must be given.
+ *
+ * @param {Flags} flags
+ * @param {string} name
+ * @returns {string}
+ */
+function requiredString(flags, name) {
+  const value = flags[name]
+  return typeof value === 'string' ? value : fail(`--${name} is required`)
+}
+
+/**
+ * The value of a `--flag value` option, or undefined when it was not given.
+ *
+ * @param {Flags} flags
+ * @param {string} name
+ * @returns {string | undefined}
+ */
+function optionalString(flags, name) {
+  const value = flags[name]
+  return typeof value === 'string' ? value : undefined
+}
+
+/**
  * Load one compiled module of the plugin.
  *
  * The scripts use the code the plugin runs rather than reimplementing it,
  * which is the only way a script's result says anything about the plugin.
+ * The caller names the module's type, taken from its source.
+ *
+ * @param {string} modulePath
+ * @returns {unknown}
  */
 function requireBuild(modulePath) {
   const target = path.join(__dirname, '..', '..', 'dist', `${modulePath}.js`)
   try {
     return require(target)
   } catch (error) {
-    fail(`could not load ${target}: ${error.message}\nRun "npm run build" first.`)
+    return fail(`could not load ${target}: ${error instanceof Error ? error.message : String(error)}\nRun "npm run build" first.`)
   }
 }
 
-/** Ask a question on the terminal and return the answer. */
+/**
+ * Ask a question on the terminal and return the answer.
+ *
+ * @param {string} question
+ * @returns {Promise<string>}
+ */
 function ask(question) {
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
   return new Promise((resolve) => {
@@ -90,12 +137,21 @@ function ask(question) {
  * After `readline` has asked a question, stdin is often left in utf8 mode, so
  * `data` events carry strings. In raw mode they may still be Buffers. Both
  * must produce the same characters.
+ *
+ * @param {string | Buffer} chunk
+ * @returns {string}
  */
 function decodeHiddenChunk(chunk) {
   return typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8')
 }
 
-/** Fold one chunk into the hidden value so far. Returns `{ value, done, cancelled }`. */
+/**
+ * Fold one chunk into the hidden value so far.
+ *
+ * @param {string} value
+ * @param {string | Buffer} chunk
+ * @returns {{ value: string, done: boolean, cancelled: boolean }}
+ */
 function consumeHiddenChunk(value, chunk) {
   let next = value
   for (const character of decodeHiddenChunk(chunk)) {
@@ -122,6 +178,9 @@ function consumeHiddenChunk(value, chunk) {
  *
  * Raw mode, restored on every path including Ctrl-C, which would otherwise
  * leave the user's shell with echo switched off.
+ *
+ * @param {string} question
+ * @returns {Promise<string>}
  */
 function askHidden(question) {
   const { stdin, stdout } = process
@@ -139,6 +198,7 @@ function askHidden(question) {
       stdin.removeListener('data', onData)
       stdout.write('\n')
     }
+    /** @param {string | Buffer} chunk */
     const onData = (chunk) => {
       const outcome = consumeHiddenChunk(value, chunk)
       value = outcome.value
@@ -163,6 +223,9 @@ function askHidden(question) {
  * Check a routing key's shape without saying anything about its value.
  *
  * Not its length, not a prefix: the plugin's rule, kept here too.
+ *
+ * @param {unknown} value
+ * @returns {{ ok: true, key: string } | { ok: false, reason: string }}
  */
 function checkRoutingKey(value) {
   const trimmed = String(value).trim()
@@ -175,19 +238,22 @@ function checkRoutingKey(value) {
 /**
  * Resolve the routing key: `PAGERDUTY_ROUTING_KEY`, or a prompt that does not
  * echo. Never a command-line flag; see the file header.
+ *
+ * @returns {Promise<string>}
  */
 async function resolveRoutingKey() {
   const raw = process.env.PAGERDUTY_ROUTING_KEY || await askHidden('PagerDuty integration key (hidden): ')
   const checked = checkRoutingKey(raw)
-  if (!checked.ok) {
-    fail(checked.reason)
-  }
-  return checked.key
+  return checked.ok ? checked.key : fail(checked.reason)
 }
 
-/** Run a script's main function, reporting a failure without a stack wall. */
+/**
+ * Run a script's main function, reporting a failure without a stack wall.
+ *
+ * @param {() => Promise<void>} main
+ */
 function run(main) {
-  main().catch((error) => {
+  main().catch((/** @type {unknown} */ error) => {
     console.error(`\nFAILED: ${error instanceof Error ? error.message : String(error)}`)
     process.exitCode = 1
   })
@@ -199,8 +265,10 @@ module.exports = {
   checkRoutingKey,
   consumeHiddenChunk,
   fail,
+  optionalString,
   parseFlags,
   requireBuild,
+  requiredString,
   resolveRoutingKey,
   run,
 }

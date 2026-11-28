@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { buildDynamicSchema, DynamicSchemaWriter, PLUGIN_SIGNALS_TITLE } from '../../src/dynamic-schema'
-import type { CatalogEntry, ResolvedSignalPlugin } from '../../src/types'
+import type { CatalogEntry, HeldSignals, ResolvedSignalPlugin } from '../../src/types'
 import { allowedPlugin, signal } from '../helpers/config'
 import { fakeLogger } from '../helpers/hap'
 
@@ -45,8 +45,8 @@ interface Screen {
 
 const BASE = JSON.parse(readFileSync(join(__dirname, '..', '..', 'config.schema.json'), 'utf8')) as Record<string, unknown>
 
-function build(catalog: CatalogEntry[], signalPlugins: ResolvedSignalPlugin[] = []): Screen {
-  return buildDynamicSchema({ baseSchema: BASE, catalog, signalPlugins }) as unknown as Screen
+function build(catalog: CatalogEntry[], signalPlugins: ResolvedSignalPlugin[] = [], held?: HeldSignals): Screen {
+  return buildDynamicSchema({ baseSchema: BASE, catalog, signalPlugins, ...(held === undefined ? {} : { held }) }) as unknown as Screen
 }
 
 function entry(plugin: string, name: string, summary = 'Plugin text', severity: CatalogEntry['severity'] = 'warning'): CatalogEntry {
@@ -106,6 +106,14 @@ describe('buildDynamicSchema', () => {
     expect(Object.keys(pluginSignals(screen))).toEqual(['@scope:homebridge-x', 'homebridge-example', 'homebridge-saved'])
     expect(Object.keys(pluginSignals(screen)['homebridge-example']!.properties!.signals!.properties!)).toEqual(['auth-failed', 'cloud-offline'])
     expect(fieldset(screen).items!.map((item) => (item as LayoutNode).title)).toEqual(['@scope/homebridge-x', 'homebridge-example', 'homebridge-saved'])
+  })
+
+  it('keeps a section for a held entry, so saving the screen cannot drop it', () => {
+    const held: HeldSignals = { all: false, plugins: ['homebridge-held'], switches: { plugins: [], signals: ['homebridge-saved/door'] } }
+    const screen = build([], [allowedPlugin('homebridge-saved', [signal({ signal: 'kept' })])], held)
+
+    expect(Object.keys(pluginSignals(screen))).toEqual(['homebridge-held', 'homebridge-saved'])
+    expect(Object.keys(pluginSignals(screen)['homebridge-saved']!.properties!.signals!.properties!)).toEqual(['door', 'kept'])
   })
 
   it('offers the plugin text as the default title, and leaves it out when it would fail validation', () => {

@@ -39,13 +39,16 @@ export declare function buildEvent(action: Action, input: {
     source: string;
 }): TriggerEvent | ResolveEvent;
 /** How the sender treats a response status. */
-export type StatusClass = 'delivered' | 'rejected' | 'rateLimited' | 'retry';
+export type StatusClass = 'delivered' | 'rejected' | 'rateLimited' | 'refused' | 'retry';
 /**
  * Classify a status.
  *
- * `2xx` is delivered (anything but `202` also warns). `408` and `429` wait
- * minutes. Any other `4xx` is PagerDuty refusing the event, which no retry
- * will change. `3xx` (never followed), `5xx` and anything odd are retried.
+ * `2xx` is delivered (anything but `202` also warns). `400`, `413` and `422`
+ * reject the event, and no retry will change that. `408` and `429` wait
+ * minutes. Any other `4xx` is not something PagerDuty documents. It more
+ * likely comes from a proxy or an edge in front of PagerDuty than from the
+ * event, so it is retried on the same slow backoff as a rate limit rather than
+ * dropped. `3xx` (never followed), `5xx` and anything odd are retried.
  */
 export declare function classifyStatus(status: number): StatusClass;
 /**

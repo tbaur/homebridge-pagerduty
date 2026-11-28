@@ -139,6 +139,30 @@ export interface ResolvedSignalPlugin {
   signals: ResolvedSignal[]
 }
 
+/**
+ * Signal settings that failed validation but still say which plugin or signal
+ * they belong to. Without this, a hand-edited typo under `signals` would
+ * resolve live incidents and delete switches along with their automations.
+ *
+ * Two strengths, each only as strong as it must be:
+ *
+ * - **Held** (`all`, `plugins`): it is unknown whether the plugin may page.
+ *   Rows, switches, delivered records and accessories stay exactly as they
+ *   were, and nothing is sent, like an invalid alert entry.
+ * - **Switch held** (`switches`): the signal is still allowed and still pages
+ *   from its row with its other settings. Only its switch is kept as it was:
+ *   its accessory answers No Response, and a signal that had a switch keeps
+ *   following it, because unchecking the box would delete it.
+ */
+export interface HeldSignals {
+  /** The whole `signals` value is unreadable, so every plugin's signals are held. */
+  all: boolean
+  /** Plugins whose entry or whose `allow` is unreadable. */
+  plugins: string[]
+  /** Switches kept as they were: every signal of a plugin, or one `<plugin>/<signal>`. */
+  switches: { plugins: string[]; signals: string[] }
+}
+
 /** Platform-wide options after validation and defaulting. */
 export interface ResolvedOptions {
   deliveryFaultSensor: boolean
@@ -165,6 +189,7 @@ export interface ResolvedConfig {
   maintenance: { switch: boolean; name: string; maxMinutes: number }
   /** Every plugin entry in config, allowed or not, so the settings screen keeps their values. */
   signalPlugins: ResolvedSignalPlugin[]
+  heldSignals: HeldSignals
   options: ResolvedOptions
 }
 
@@ -241,6 +266,8 @@ export interface DeliveryGauges {
   openAlerts: number
   pending: number
   heldByMaintenance: number
+  /** Alerts whose triggers wait because they are flapping. */
+  damped: number
   rejected: number
   deliveryFault: boolean
   /** Null when the signal store is not in use. */

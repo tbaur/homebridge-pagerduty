@@ -1,0 +1,23 @@
+{
+  // Type-checks the JavaScript that has no build step: the maintenance scripts,
+  // the test setup and the Jest config. `npm run typecheck` runs it with the
+  // TypeScript checks, and CI runs that. `eslint.config.js` is left out: its
+  // parser's types only resolve under `node16`, which tsconfig.json explains.
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "commonjs",
+    // Same resolution as tsconfig.json; see the note there.
+    "moduleResolution": "node10",
+    "ignoreDeprecations": "6.0",
+    "lib": ["ES2022"],
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strict": true,
+    "skipLibCheck": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "types": ["node", "jest"]
+  },
+  "include": ["scripts/**/*.js", "tests/setup.js", "jest.config.js"]
+}

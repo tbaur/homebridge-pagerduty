@@ -41,12 +41,14 @@ function run(input: {
   delivered?: Record<string, DeliveredRecord>
   rejected?: Record<string, RejectedRecord>
   maintenanceOn?: boolean
+  damped?: string[]
 }): ReturnType<typeof reconcile> {
   const full: ReconcileInput = {
     desired: new Map((input.desired ?? []).map((entry) => [entry.key, entry])),
     delivered: input.delivered ?? {},
     rejected: input.rejected ?? {},
     maintenanceOn: input.maintenanceOn ?? false,
+    damped: new Set(input.damped ?? []),
     hashContext: CONTEXT,
   }
   return reconcile(full)
@@ -126,10 +128,65 @@ describe('reconcile', () => {
     expect(summarize(plan)).toEqual(['trigger alert:leak critical'])
   })
 
+  it('holds a flapping target\'s triggers but never its resolve', () => {
+    const plan = run({
+      desired: [target(), target({ key: 'alert:door', dedupKey: 'homebridge/door', open: false })],
+      delivered: { 'alert:door': delivered('critical', 'homebridge/door') },
+      damped: ['alert:leak', 'alert:door'],
+    })
+
+    expect(summarize(plan)).toEqual(['resolve alert:door homebridge/door'])
+    expect(plan.damped).toEqual(['alert:leak'])
+  })
+
+  it('never holds a severity raise for a flapping target, because the raise is the page that says it got worse', () => {
+    const plan = run({
+      desired: [target({ severity: 'critical', summary: 'New text' })],
+      delivered: { 'alert:leak': { ...delivered('warning'), summary: 'Water detected' } },
+      damped: ['alert:leak'],
+    })
+
+    expect(summarize(plan)).toEqual(['trigger alert:leak critical'])
+    expect(plan.damped).toEqual([])
+  })
+
+  it('holds a flapping target\'s summary update', () => {
+    const plan = run({
+      desired: [target({ summary: 'New text' })],
+      delivered: { 'alert:leak': { ...delivered(), summary: 'Water detected' } },
+      damped: ['alert:leak'],
+    })
+
+    expect(plan.damped).toEqual(['alert:leak'])
+  })
+
+  it('lets maintenance, not damping, account for a trigger held by both', () => {
+    const plan = run({ desired: [target()], maintenanceOn: true, damped: ['alert:leak'] })
+
+    expect(plan.heldByMaintenance).toEqual(['alert:leak'])
+    expect(plan.damped).toEqual([])
+  })
+
+  it('sends new alerts and raises before summary updates, whatever their keys', () => {
+    const plan = run({
+      desired: [
+        target({ key: 'alert:a', dedupKey: 'homebridge/a', summary: 'New text' }),
+        target({ key: 'alert:b', dedupKey: 'homebridge/b', severity: 'critical' }),
+        target({ key: 'alert:c', dedupKey: 'homebridge/c' }),
+      ],
+      delivered: {
+        'alert:a': { ...delivered('critical', 'homebridge/a'), summary: 'Old text' },
+        'alert:b': delivered('warning', 'homebridge/b'),
+      },
+    })
+
+    expect(summarize(plan)).toEqual(['trigger alert:b critical', 'trigger alert:c critical', 'trigger alert:a critical'])
+  })
+
   it('does nothing for a held config entry, open or closed', () => {
     const plan = run({ desired: [heldTarget('alert:leak', 'leak')], delivered: { 'alert:leak': delivered() } })
 
-    expect(plan).toEqual({ sendable: [], heldByMaintenance: [], rejected: [] })
+    expect(plan).toEqual({ sendable: [], heldByMaintenance: [], damped: [], rejected: [] })
   })
 
   it('does not resend an action whose hash matches an outstanding rejection', () => {

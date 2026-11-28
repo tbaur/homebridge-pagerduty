@@ -22,8 +22,9 @@
  * a prefix, not "you typed ... ". Validation says whether it is usable.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.ALERT_ID_PATTERN = exports.SOURCE_PATTERN = exports.ROUTING_KEY_PATTERN = void 0;
+exports.HOMEKIT_NAME_PATTERN = exports.ALERT_ID_PATTERN = exports.SOURCE_PATTERN = exports.ROUTING_KEY_PATTERN = void 0;
 exports.validateConfig = validateConfig;
+exports.homeKitName = homeKitName;
 exports.levelSwitchName = levelSwitchName;
 exports.resolveDiagnosticsIntervalSec = resolveDiagnosticsIntervalSec;
 exports.resolveAccessories = resolveAccessories;
@@ -36,6 +37,17 @@ const redact_1 = require("./redact");
 exports.ROUTING_KEY_PATTERN = /^[A-Za-z0-9]{32}$/;
 exports.SOURCE_PATTERN = /^[A-Za-z0-9._-]{1,32}$/;
 exports.ALERT_ID_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
+/**
+ * HomeKit's naming rule, as HAP-NodeJS checks it: a letter or digit at each
+ * end, and only letters, digits, spaces and common punctuation between. A name
+ * outside it draws a HAP warning and can stop the Home app from adding the
+ * accessory.
+ */
+exports.HOMEKIT_NAME_PATTERN = /^[\p{L}\p{N}](?:[\p{L}\p{N}\p{Zs}\u2019'&!._:;()/,-]*[\p{L}\p{N}])?$/u;
+const HOMEKIT_NAME_DISALLOWED = /[^\p{L}\p{N}\p{Zs}\u2019'&!._:;()/,-]/gu;
+const SPACE_RUNS = /\p{Zs}+/gu;
+const LEADING_NON_ALPHANUMERIC = /^[^\p{L}\p{N}]+/u;
+const TRAILING_NON_ALPHANUMERIC = /[^\p{L}\p{N}]+$/u;
 const MAX_LISTED_SKIPPED_SWITCHES = 5;
 /**
  * Validate a platform configuration block.
@@ -57,7 +69,7 @@ function validateConfig(raw) {
     }
     const region = validateRegion(config.region, warnings);
     const source = validateSource(config.source, errors);
-    const signalPlugins = validateSignalPlugins(config.signals, warnings);
+    const { plugins: signalPlugins, held: heldSignals } = validateSignalPlugins(config.signals, warnings);
     const { alerts, heldAlertIds } = validateAlerts(config.alerts, errors, warnings);
     const maintenance = {
         switch: config.maintenance?.switch === true,
@@ -83,7 +95,7 @@ function validateConfig(raw) {
         status: 'ok',
         errors,
         warnings,
-        config: { routingKey: key, region, source, alerts, heldAlertIds, maintenance, signalPlugins, options },
+        config: { routingKey: key, region, source, alerts, heldAlertIds, maintenance, signalPlugins, heldSignals, options },
     };
 }
 function validateRoutingKey(value, errors, warnings) {
@@ -129,68 +141,107 @@ function validateSource(value, errors) {
 function isPlainObject(value) {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
+const HELD = 'held until fixed (nothing is sent or removed)';
+const SWITCH_KEPT = 'kept as it is until fixed';
+/** Absent, `null` or a boolean. `null` is how some tools write "not set". */
+function isBooleanOrUnset(value) {
+    return value === undefined || value === null || typeof value === 'boolean';
+}
 /**
  * `signals`: one entry per plugin, keyed by `pluginConfigKey`.
  *
- * A bad entry is skipped with a warning and never fails the config. The
- * settings screen for this section is built from other plugins' data, and
- * nothing in it may stop the user's own alerts from working.
+ * Never fails the config: the settings screen for this section is built from
+ * other plugins' data, and nothing in it may stop the user's own alerts. A
+ * mistake costs only what it must, because each fallback either drops a page
+ * or removes something:
+ *
+ * - The whole value, a plugin's entry, or its `allow` unreadable: held. It is
+ *   unknown whether the plugin may page, so nothing is sent or removed.
+ * - A plugin's `signals`, a signal's settings, or its `switch` unreadable: the
+ *   signal still pages with the defaults for what could not be read, and only
+ *   its switch is held, because unchecking the box would delete it.
+ * - `enabled` or `bypassMaintenance` unreadable: the default, with a warning.
+ * - A key that names nothing usable, which no earlier start could have read
+ *   either: skipped.
  */
 function validateSignalPlugins(value, warnings) {
-    if (value === undefined) {
-        return [];
+    const held = (0, config_1.noHeldSignals)();
+    const plugins = [];
+    if (value === undefined || value === null) {
+        return { plugins, held };
     }
     if (!isPlainObject(value)) {
-        warnings.push('signals is not an object; no plugin may page');
-        return [];
+        warnings.push(`signals is not an object; every plugin's signals are ${HELD}`);
+        return { plugins, held: { ...held, all: true } };
     }
-    const plugins = [];
     for (const [key, entry] of Object.entries(value)) {
         const plugin = (0, schema_1.pluginFromConfigKey)(key);
-        if (plugin === undefined || !isPlainObject(entry)) {
-            warnings.push(`signals: ${(0, redact_1.forLog)(key)} is not a package name with settings; skipped`);
+        if (plugin === undefined) {
+            warnings.push(`signals: ${(0, redact_1.forLog)(key)} is not a package name; skipped`);
         }
-        else if (plugins.some((existing) => existing.plugin === plugin)) {
+        else if (plugins.some((existing) => existing.plugin === plugin) || held.plugins.includes(plugin)) {
             warnings.push(`signals: ${plugin} appears twice; the second entry is skipped`);
         }
-        else if (plugins.length >= settings_1.MAX_SIGNAL_PLUGINS) {
+        else if (plugins.length + held.plugins.length >= settings_1.MAX_SIGNAL_PLUGINS) {
             warnings.push(`signals: at most ${settings_1.MAX_SIGNAL_PLUGINS} plugins are read; ${plugin} skipped`);
         }
+        else if (!isPlainObject(entry)) {
+            warnings.push(`signals.${(0, schema_1.pluginConfigKey)(plugin)} is not an object; ${HELD}`);
+            held.plugins.push(plugin);
+        }
+        else if (!isBooleanOrUnset(entry.allow)) {
+            warnings.push(`signals.${(0, schema_1.pluginConfigKey)(plugin)}.allow is not true or false; ${HELD}`);
+            held.plugins.push(plugin);
+        }
         else {
-            plugins.push(validateSignalPlugin(plugin, entry, warnings));
+            plugins.push(validateSignalPlugin(plugin, entry, { warnings, held }));
         }
     }
-    return plugins;
+    return { plugins, held };
 }
-function validateSignalPlugin(plugin, entry, warnings) {
+function validateSignalPlugin(plugin, entry, context) {
+    const { warnings, held } = context;
     const label = `signals.${(0, schema_1.pluginConfigKey)(plugin)}`;
-    if (entry.signals !== undefined && !isPlainObject(entry.signals)) {
-        warnings.push(`${label}.signals is not an object; its signals use the plugin's settings`);
+    if (entry.signals !== undefined && entry.signals !== null && !isPlainObject(entry.signals)) {
+        warnings.push(`${label}.signals is not an object; its signals page with the plugin's settings, and their switches are ${SWITCH_KEPT}`);
+        held.switches.plugins.push(plugin);
     }
     const signals = [];
+    let read = 0;
     for (const [name, settings] of Object.entries(isPlainObject(entry.signals) ? entry.signals : {})) {
-        if (!(0, schema_1.isValidSignalName)(name) || !isPlainObject(settings)) {
-            warnings.push(`${label}: ${(0, redact_1.forLog)(name)} is not a signal name with settings; skipped`);
+        if (!(0, schema_1.isValidSignalName)(name)) {
+            warnings.push(`${label}: ${(0, redact_1.forLog)(name)} is not a signal name; skipped`);
         }
-        else if (signals.length >= settings_1.MAX_SIGNALS_PER_PLUGIN) {
+        else if (read >= settings_1.MAX_SIGNALS_PER_PLUGIN) {
             warnings.push(`${label}: at most ${settings_1.MAX_SIGNALS_PER_PLUGIN} signals are read; ${name} skipped`);
         }
+        else if (!isPlainObject(settings)) {
+            read += 1;
+            warnings.push(`${label}.signals.${name} is not an object; it pages with the plugin's settings, and its switch is ${SWITCH_KEPT}`);
+            held.switches.signals.push((0, schema_1.signalRefKey)({ plugin, signal: name }));
+        }
         else {
-            signals.push(validateSignalSettings({ plugin, signal: name }, settings, warnings));
+            read += 1;
+            signals.push(validateSignalSettings({ plugin, signal: name }, settings, context));
         }
     }
     return { plugin, allow: entry.allow === true, signals };
 }
-function validateSignalSettings(ref, settings, warnings) {
+function validateSignalSettings(ref, settings, context) {
+    const { warnings, held } = context;
     const label = `signals.${(0, schema_1.pluginConfigKey)(ref.plugin)}.signals.${ref.signal}`;
     const summary = validateSummaryOverride(settings.summary, `${label}.summary`, warnings);
     const severity = validateSeverityOverride(settings.severity, `${label}.severity`, warnings);
+    if (!isBooleanOrUnset(settings.switch)) {
+        warnings.push(`${label}.switch is not true or false; the signal still pages, and its switch is ${SWITCH_KEPT}`);
+        held.switches.signals.push((0, schema_1.signalRefKey)(ref));
+    }
     return {
         ...ref,
-        enabled: settings.enabled !== false,
+        enabled: booleanSetting({ value: settings.enabled, label: `${label}.enabled`, fallback: true, warnings }),
         ...(summary === undefined ? {} : { summary }),
         ...(severity === undefined ? {} : { severity }),
-        bypassMaintenance: settings.bypassMaintenance === true,
+        bypassMaintenance: booleanSetting({ value: settings.bypassMaintenance, label: `${label}.bypassMaintenance`, fallback: false, warnings }),
         switch: settings.switch === true,
         switchName: validateAccessoryName({
             value: settings.switchName,
@@ -199,6 +250,17 @@ function validateSignalSettings(ref, settings, warnings) {
             warnings,
         }),
     };
+}
+/** A checkbox. Unset or `null` is the default; anything else that is not a boolean is too, with a warning. */
+function booleanSetting(input) {
+    const { value, label, fallback, warnings } = input;
+    if (typeof value === 'boolean') {
+        return value;
+    }
+    if (value !== undefined && value !== null) {
+        warnings.push(`${label} is not true or false; using ${String(fallback)}`);
+    }
+    return fallback;
 }
 /** Blank keeps the plugin's text. A bad value does too, with a warning. */
 function validateSummaryOverride(value, label, warnings) {
@@ -274,7 +336,8 @@ function validateAlert(entry, index, warnings) {
     }
     const id = alert.id;
     const problems = [];
-    const name = validateText({ value: alert.name, field: 'name', max: settings_1.MAX_NAME_LENGTH, problems });
+    const text = validateText({ value: alert.name, field: 'name', max: settings_1.MAX_NAME_LENGTH, problems });
+    const name = text === undefined ? undefined : alertPrefix({ id, text, warnings });
     const summary = validateText({ value: alert.summary, field: 'summary', max: settings_1.MAX_SUMMARY_LENGTH, problems });
     const levels = validateLevels(alert.levels, name ?? id, problems);
     const resolveAfterMinutes = validateMinutes(alert.resolveAfterMinutes, problems);
@@ -311,6 +374,51 @@ function validateText(input) {
     }
     return text;
 }
+/**
+ * A name HomeKit accepts, made from `value`: disallowed characters become
+ * spaces, and each end is trimmed back to a letter or digit. A name that is
+ * already valid comes back unchanged. Empty when nothing usable is left.
+ */
+function homeKitName(value) {
+    const prefix = homeKitPrefix(value);
+    const cleaned = prefix.replace(TRAILING_NON_ALPHANUMERIC, '');
+    // Trimming the end can strand an opening parenthesis: `Sump (basement)`
+    // would become `Sump (basement`. Drop the parentheses instead.
+    if (cleaned === prefix || count(cleaned, '(') === count(cleaned, ')')) {
+        return cleaned;
+    }
+    return homeKitPrefix(cleaned.replace(/[()]/g, ' ').replace(SPACE_RUNS, ' ')).replace(TRAILING_NON_ALPHANUMERIC, '');
+}
+/**
+ * {@link homeKitName} for text that a level's severity will follow, so only
+ * its start has to be a letter or digit. `Sump (basement)` stays as it is,
+ * because `Sump (basement) Critical` is a valid name. Runs of spaces are
+ * collapsed only where a character was replaced, so a valid name keeps its
+ * spacing.
+ */
+function homeKitPrefix(value) {
+    const replaced = value.replace(HOMEKIT_NAME_DISALLOWED, ' ');
+    const spaced = replaced === value ? value : replaced.replace(SPACE_RUNS, ' ');
+    return spaced.replace(LEADING_NON_ALPHANUMERIC, '').trimEnd();
+}
+function count(text, character) {
+    return text.split(character).length - 1;
+}
+/**
+ * An alert's accessory prefix, made safe for HomeKit.
+ *
+ * Never holds the alert: holding sends nothing, and a name is not worth a
+ * missed page. A name with nothing usable in it falls back to the alert id.
+ */
+function alertPrefix(input) {
+    const { id, text, warnings } = input;
+    const cleaned = homeKitPrefix(text);
+    const prefix = cleaned.length > 0 ? cleaned : id;
+    if (prefix !== text) {
+        warnings.push(`alert ${id}: name ${(0, redact_1.forLog)(text)} is not a valid HomeKit name; using ${(0, redact_1.forLog)(prefix)}`);
+    }
+    return prefix;
+}
 /** An optional accessory name. A bad value keeps the default rather than holding the accessory. */
 function validateAccessoryName(input) {
     const { value, label, fallback, warnings } = input;
@@ -326,6 +434,12 @@ function validateAccessoryName(input) {
     if (name === undefined) {
         warnings.push(`${problems.join('; ')}; using ${(0, redact_1.forLog)(fallback)}`);
         return fallback;
+    }
+    const cleaned = homeKitName(name);
+    if (cleaned !== name) {
+        const used = cleaned.length > 0 ? cleaned : fallback;
+        warnings.push(`${label} ${(0, redact_1.forLog)(name)} is not a valid HomeKit name; using ${(0, redact_1.forLog)(used)}`);
+        return used;
     }
     return name;
 }
@@ -346,14 +460,32 @@ function validateLevels(value, prefix, problems) {
     }
     return severities.map((severity) => ({ severity, name: levelSwitchName(prefix, severity) }));
 }
-/** `Leak Critical`, within HomeKit's budget. */
+/**
+ * `Leak Critical`, within HomeKit's budget.
+ *
+ * A long prefix is cut short with no ellipsis, because HomeKit does not accept
+ * `\u2026` in a name. The cut falls between characters, never inside one that
+ * takes two UTF-16 units, which would leave half a character that HomeKit
+ * rejects. The severity ends the name, so the cut needs no other tidying.
+ */
 function levelSwitchName(prefix, severity) {
     const suffix = `${severity[0]?.toUpperCase() ?? ''}${severity.slice(1)}`;
     const combined = `${prefix} ${suffix}`;
     if (combined.length <= settings_1.MAX_NAME_LENGTH) {
         return combined;
     }
-    return `${prefix.slice(0, settings_1.MAX_NAME_LENGTH - suffix.length - 2)}\u2026 ${suffix}`;
+    return `${cutToLength(prefix, settings_1.MAX_NAME_LENGTH - suffix.length - 1).trimEnd()} ${suffix}`;
+}
+/** The longest start of `text` that fits in `max` UTF-16 units, cut between code points. */
+function cutToLength(text, max) {
+    let cut = '';
+    for (const character of text) {
+        if (cut.length + character.length > max) {
+            break;
+        }
+        cut += character;
+    }
+    return cut;
 }
 function validateMinutes(value, problems) {
     if (value === undefined) {

@@ -44,6 +44,9 @@ export function formatDiagnosticLine(report: DiagnosticsSnapshot): string {
     `pending ${delivery.pending}`,
     `held ${delivery.heldByMaintenance}`,
   ]
+  if (delivery.damped > 0) {
+    parts.push(`damped ${delivery.damped}`)
+  }
   if (delivery.storeOk !== null) {
     parts.push(`store ${delivery.storeOk ? 'ok' : 'unreadable'}`)
   }

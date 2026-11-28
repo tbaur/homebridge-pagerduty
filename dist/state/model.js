@@ -15,7 +15,7 @@
  * them. Restart, outage and maintenance then need no rules of their own.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.STATE_VERSION = void 0;
+exports.SIGNAL_TARGET_PREFIX = exports.STATE_VERSION = void 0;
 exports.emptyState = emptyState;
 exports.isSignalSwitchOn = isSignalSwitchOn;
 exports.levelKey = levelKey;
@@ -54,9 +54,11 @@ function levelKey(alertId, severity) {
 function alertTargetKey(alertId) {
     return `alert:${alertId}`;
 }
+/** What a signal's target key starts with, before `<plugin>/<signal>`. */
+exports.SIGNAL_TARGET_PREFIX = 'signal:';
 /** Target key for a signal, with or without a switch. */
 function signalTargetKey(ref) {
-    return `signal:${ref.plugin}/${ref.signal}`;
+    return `${exports.SIGNAL_TARGET_PREFIX}${ref.plugin}/${ref.signal}`;
 }
 /** `dedup_key` for an alert: `<source>/<alertId>`. */
 function alertDedupKey(source, alertId) {

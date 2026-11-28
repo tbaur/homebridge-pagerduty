@@ -84,6 +84,8 @@ export declare function isSignalSwitchOn(state: PersistedState, refKey: string):
 export declare function levelKey(alertId: string, severity: Severity): string;
 /** Target key for a configured alert. */
 export declare function alertTargetKey(alertId: string): string;
+/** What a signal's target key starts with, before `<plugin>/<signal>`. */
+export declare const SIGNAL_TARGET_PREFIX = "signal:";
 /** Target key for a signal, with or without a switch. */
 export declare function signalTargetKey(ref: SignalRef): string;
 /** `dedup_key` for an alert: `<source>/<alertId>`. */

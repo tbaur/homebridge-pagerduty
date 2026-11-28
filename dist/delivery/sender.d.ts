@@ -65,12 +65,23 @@ export declare class Sender {
     get inOutage(): boolean;
     /** Something may have changed. Never cuts a backoff short. */
     wake(): void;
-    /** Stop sending. An in-flight request is left to finish; nothing new starts. */
+    /**
+     * Stop sending. Nothing new starts, and a backoff is cut short. This does
+     * not cancel a request in flight: the controller aborts it, and an answer
+     * that still arrives is recorded as usual.
+     */
     stop(): Promise<void>;
     private run;
     /** Send one action and return how long to wait before the next. */
     private attempt;
     private logDelivered;
+    /**
+     * Record a failed attempt and return the wait before the next one.
+     *
+     * `fast` is a network or server failure: full jitter from 5 seconds. A rate
+     * limit, and a `4xx` that PagerDuty does not document, wait minutes, with
+     * equal jitter and any `Retry-After` honoured.
+     */
     private failed;
     private recovered;
 }

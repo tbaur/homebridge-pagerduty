@@ -18,17 +18,27 @@
  * itself and leaves cached accessories registered, so HomeKit shows No
  * Response instead of losing the rooms built on them. Only a usable config
  * unregisters anything: an alert switch when its alert `id` is removed, and a
- * signal switch when its box is unchecked, its signal is muted, or its plugin
- * is no longer allowed.
+ * signal switch when its box is unchecked, its signal is muted, its plugin is
+ * no longer allowed, or it falls past the switch cap. A held alert or held
+ * signal keeps its accessories.
+ *
+ * It also takes the storage directory's instance lock before it starts, so a
+ * second copy of the plugin in another child bridge waits instead of sharing
+ * the state file.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.PagerDutyPlatform = void 0;
+const node_os_1 = require("node:os");
+const node_path_1 = require("node:path");
 const controller_1 = require("./controller");
 const devices_1 = require("./devices");
 const collector_1 = require("./diagnostics/collector");
 const dynamic_schema_1 = require("./dynamic-schema");
 const format_1 = require("./diagnostics/format");
 const settings_1 = require("./settings");
+const config_1 = require("./signals/config");
+const schema_1 = require("./signals/schema");
+const instance_lock_1 = require("./state/instance-lock");
 const utils_1 = require("./utils");
 /**
  * APIs that already have a running instance.
@@ -51,20 +61,20 @@ class PagerDutyPlatform {
     pluginVersion;
     restored = new Map();
     handlers = new Map();
+    /** Created once the config is known to be usable; diagnostics report only a running platform. */
     diagnostics;
     controller;
     schemaWriter;
     config;
     diagnosticsTimer;
+    lock;
+    /** The heartbeat while this instance holds the lock, or the retry while it waits for it. */
+    lockTimer;
     lastDiagnosticsHealth = null;
     constructor(log, platformConfig, api) {
         this.log = log;
         this.api = api;
         this.pluginVersion = (0, settings_1.readPluginVersion)(log);
-        this.diagnostics = new collector_1.DiagnosticsCollector({
-            pluginVersion: this.pluginVersion,
-            config: platformConfig,
-        });
         if (runningInstances.has(api)) {
             this.log.error('a second PagerDuty platform is configured; only one is supported per Homebridge. This one is disabled');
             return;
@@ -89,6 +99,7 @@ class PagerDutyPlatform {
         }
         const config = result.config;
         this.config = config;
+        this.diagnostics = new collector_1.DiagnosticsCollector({ pluginVersion: this.pluginVersion, config });
         api.on('didFinishLaunching', () => this.start(config));
         api.on('shutdown', () => {
             void this.stop();
@@ -102,13 +113,67 @@ class PagerDutyPlatform {
         this.restored.set(accessory.UUID, accessory);
     }
     // --- Lifecycle ---------------------------------------------------------------
+    /**
+     * Start once this instance holds the storage directory's lock. While another
+     * live instance holds it, keep the cached accessories at No Response and try
+     * again on a timer.
+     */
     start(config) {
+        const lock = new instance_lock_1.InstanceLock({ path: (0, node_path_1.join)(this.api.user.storagePath(), settings_1.DATA_DIR_NAME, settings_1.LOCK_FILE_NAME) });
+        this.lock = lock;
+        if (this.tryLock(lock, true)) {
+            this.run(lock, config);
+            return;
+        }
+        this.waitForLock(lock, config);
+    }
+    /** Answer No Response, and start once the lock can be taken. */
+    waitForLock(lock, config) {
+        this.keepRestoredUnavailable();
+        this.lockTimer = setInterval(() => {
+            if (this.tryLock(lock, false)) {
+                clearInterval(this.lockTimer);
+                this.lockTimer = undefined;
+                this.log.info('the other instance is gone; starting');
+                this.run(lock, config);
+            }
+        }, settings_1.LOCK_CHECK_MS);
+        this.lockTimer.unref();
+    }
+    /**
+     * True when this instance may start.
+     *
+     * On the first try, a file system error lets it start: the state file would
+     * hit the same error and disable the platform with a clear reason, and
+     * failing closed here would only hide that reason. While waiting for another
+     * instance, an error keeps it waiting, because that instance is still there.
+     */
+    tryLock(lock, firstTry) {
+        let result;
+        try {
+            result = lock.acquire();
+        }
+        catch (error) {
+            if (!firstTry) {
+                this.log.debug(`instance lock could not be checked (${(0, utils_1.describeError)(error)}); still waiting`);
+                return false;
+            }
+            this.log.warn(`instance lock could not be checked (${(0, utils_1.describeError)(error)}); starting without it`);
+            return true;
+        }
+        if (!result.held && firstTry) {
+            this.log.error(`another homebridge-pagerduty instance (${describeHolder(result.holder)}) is using this storage directory. `
+                + 'Only one may run per Homebridge install; this one waits, and its accessories show No Response');
+        }
+        return result.held;
+    }
+    run(lock, config) {
         const controller = new controller_1.AlertController({
             config,
             log: this.log,
             storageDir: this.api.user.storagePath(),
             pluginVersion: this.pluginVersion,
-            onRequest: (durationMs, ok) => this.diagnostics.apiRequest(durationMs, ok),
+            onRequest: (durationMs, ok) => this.diagnostics?.apiRequest(durationMs, ok),
         });
         try {
             controller.start();
@@ -117,16 +182,18 @@ class PagerDutyPlatform {
             const why = error instanceof utils_1.StateUnreadableError ? 'saved state could not be loaded' : 'startup failed';
             this.log.error(`${why}: ${(0, utils_1.describeError)(error)}. Platform disabled; cached accessories kept`);
             this.keepRestoredUnavailable();
+            lock.release();
             return;
         }
         this.controller = controller;
+        this.startHeartbeat(lock, config);
         this.startSettingsScreen(controller, config);
         const warnings = [];
         const accessories = (0, utils_1.resolveAccessories)(config, warnings);
         for (const warning of warnings) {
             this.log.warn(warning);
         }
-        const changes = this.syncAccessories(accessories, config.heldAlertIds);
+        const changes = this.syncAccessories(accessories, config);
         const report = (0, utils_1.formatStartupReport)({
             config,
             accessories,
@@ -147,12 +214,49 @@ class PagerDutyPlatform {
         const writer = new dynamic_schema_1.DynamicSchemaWriter({ storageDir: this.api.user.storagePath(), log: this.log });
         this.schemaWriter = writer;
         const write = () => {
-            void writer.write({ catalog: controller.signalCatalog() ?? [], signalPlugins: config.signalPlugins });
+            void writer.write({ catalog: controller.signalCatalog() ?? [], signalPlugins: config.signalPlugins, held: config.heldSignals });
         };
         controller.onCatalogChange(write);
         write();
     }
+    /**
+     * Check the lock on a timer, refreshing it when due. If another instance now
+     * owns it, the two raced for a stale lock and this one lost, so it stops
+     * sending and waits rather than share the state file.
+     */
+    startHeartbeat(lock, config) {
+        this.lockTimer = setInterval(() => {
+            let other;
+            try {
+                other = lock.heartbeat();
+            }
+            catch (error) {
+                this.log.debug(`instance lock heartbeat failed: ${(0, utils_1.describeError)(error)}`);
+                return;
+            }
+            if (other !== undefined) {
+                void this.stepBack(lock, other, config);
+            }
+        }, settings_1.LOCK_CHECK_MS);
+        this.lockTimer.unref();
+    }
+    /** Stop the controller and wait for the lock, leaving the state file to the other instance. */
+    async stepBack(lock, other, config) {
+        clearInterval(this.lockTimer);
+        this.lockTimer = undefined;
+        this.log.error(`another homebridge-pagerduty instance (${describeHolder(other)}) took this storage directory's lock. `
+            + 'This one stops sending and waits, so the two do not overwrite each other\'s state');
+        this.stopDiagnostics();
+        const controller = this.controller;
+        this.controller = undefined;
+        await controller?.stop();
+        await this.schemaWriter?.flush();
+        this.schemaWriter = undefined;
+        this.waitForLock(lock, config);
+    }
     async stop() {
+        clearInterval(this.lockTimer);
+        this.lockTimer = undefined;
         this.stopDiagnostics();
         for (const handler of this.handlers.values()) {
             handler.stop();
@@ -160,6 +264,7 @@ class PagerDutyPlatform {
         this.handlers.clear();
         await this.controller?.stop();
         await this.schemaWriter?.flush();
+        this.lock?.release();
     }
     /** Keep cached accessories registered, answering No Response. */
     keepRestoredUnavailable() {
@@ -173,13 +278,14 @@ class PagerDutyPlatform {
     /**
      * Bring the registered accessory set in line with configuration.
      *
-     * Accessories of a held alert are neither adopted nor removed: they stay
-     * registered and answer No Response until the entry is fixed.
+     * Accessories of a held alert or a held signal are neither adopted nor
+     * removed: they stay registered and answer No Response until the entry is
+     * fixed.
      *
      * Returns which accessories were created and which were renamed, for the
      * startup report.
      */
-    syncAccessories(resolved, heldAlertIds) {
+    syncAccessories(resolved, config) {
         const wanted = new Map(resolved.map((accessory) => [this.uuidFor(accessory), accessory]));
         const stale = [];
         for (const [uuid, accessory] of this.restored) {
@@ -187,7 +293,7 @@ class PagerDutyPlatform {
                 continue;
             }
             const context = (0, utils_1.parseAccessoryContext)(accessory.context);
-            if (context?.alertId !== undefined && heldAlertIds.includes(context.alertId)) {
+            if (context !== undefined && isHeld(context, config)) {
                 this.revive(accessory, true);
                 continue;
             }
@@ -296,22 +402,23 @@ class PagerDutyPlatform {
     // --- Diagnostics -----------------------------------------------------------------
     gauges() {
         return this.controller?.gauges() ?? {
-            openAlerts: 0, pending: 0, heldByMaintenance: 0, rejected: 0, deliveryFault: false, storeOk: null, outage: false,
+            openAlerts: 0, pending: 0, heldByMaintenance: 0, damped: 0, rejected: 0, deliveryFault: false, storeOk: null, outage: false,
         };
     }
     startDiagnostics() {
         const seconds = this.config?.options.diagnosticsInterval ?? 0;
-        if (seconds <= 0 || this.diagnosticsTimer !== undefined) {
+        const diagnostics = this.diagnostics;
+        if (seconds <= 0 || this.diagnosticsTimer !== undefined || diagnostics === undefined) {
             return;
         }
-        const report = this.diagnostics.snapshot('diagnostics.start', this.gauges());
+        const report = diagnostics.snapshot('diagnostics.start', this.gauges());
         this.emitDiagnostic('info', report);
         this.lastDiagnosticsHealth = report.lifecycle.health;
         this.diagnosticsTimer = setInterval(() => this.diagnosticsHeartbeat(), seconds * 1_000);
         this.diagnosticsTimer.unref();
     }
     stopDiagnostics() {
-        if (this.diagnosticsTimer === undefined) {
+        if (this.diagnosticsTimer === undefined || this.diagnostics === undefined) {
             return;
         }
         this.emitDiagnostic('info', this.diagnostics.snapshot('diagnostics.stop', this.gauges()));
@@ -319,6 +426,9 @@ class PagerDutyPlatform {
         this.diagnosticsTimer = undefined;
     }
     diagnosticsHeartbeat() {
+        if (this.diagnostics === undefined) {
+            return;
+        }
         try {
             const report = this.diagnostics.buildHeartbeat(this.gauges());
             this.emitDiagnostic('info', report);
@@ -344,6 +454,19 @@ class PagerDutyPlatform {
     }
 }
 exports.PagerDutyPlatform = PagerDutyPlatform;
+/** `pid 1234`, or `pid 1234 on other-host` when the owner is on another host. */
+function describeHolder(holder) {
+    return holder.host === undefined || holder.host === (0, node_os_1.hostname)()
+        ? `pid ${holder.pid}`
+        : `pid ${holder.pid} on ${(0, utils_1.forLog)(holder.host)}`;
+}
+/** True for an accessory of a held alert or a held signal. */
+function isHeld(context, config) {
+    if (context.alertId !== undefined) {
+        return config.heldAlertIds.includes(context.alertId);
+    }
+    return context.signal !== undefined && (0, config_1.isSwitchHeld)(config, (0, schema_1.signalRefKey)(context.signal));
+}
 /** `parseAccessoryContext` guarantees the identity fields for its kind. */
 function createHandler(init, context) {
     if (context.kind === 'alert' && context.alertId !== undefined && context.severity !== undefined) {

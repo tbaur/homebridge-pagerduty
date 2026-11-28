@@ -70,6 +70,7 @@
     "test": "NODE_ENV=test jest --coverage",
     "test:watch": "NODE_ENV=test jest --watch --coverage=false",
     "test:unit": "npm run build && NODE_ENV=test jest --coverage --testPathPatterns tests/unit",
+    "typecheck": "tsc --noEmit -p tsconfig.test.json && tsc -p tsconfig.scripts.json",
     "lint": "eslint . --max-warnings 0",
     "lint:fix": "eslint . --fix --max-warnings 0"
   },

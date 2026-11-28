@@ -11,6 +11,8 @@
 
 import type { PagerDutyPlatformConfig, ResolvedConfig, SignalPluginConfig } from '../../../src/types'
 import {
+  HOMEKIT_NAME_PATTERN,
+  homeKitName,
   levelSwitchName,
   resolveAccessories,
   resolveDiagnosticsIntervalSec,
@@ -81,6 +83,7 @@ describe('validateConfig: platform fields', () => {
       heldAlertIds: [],
       maintenance: { switch: false, name: 'PagerDuty Maintenance', maxMinutes: 240 },
       signalPlugins: [],
+      heldSignals: { all: false, plugins: [], switches: { plugins: [], signals: [] } },
       options: {
         deliveryFaultSensor: true,
         deliveryFaultSensorName: 'PagerDuty Delivery',
@@ -236,21 +239,70 @@ describe('validateConfig: plugin signals', () => {
     expect(result.status).toBe('ok')
     expect(result.config?.signalPlugins.map((entry) => entry.plugin)).toEqual(['homebridge-example', '@scope/homebridge-x'])
     expect(result.config?.signalPlugins[0]!.signals.map((entry) => entry.signal)).toEqual(['window'])
+    expect(result.config?.heldSignals).toEqual({
+      all: false, plugins: ['homebridge-list'], switches: { plugins: [], signals: ['homebridge-example/door'] },
+    })
     expect(result.warnings).toEqual([
-      'signals: Bad Name is not a package name with settings; skipped',
-      'signals: homebridge-pagerduty is not a package name with settings; skipped',
-      'signals: a:b:c is not a package name with settings; skipped',
-      'signals: homebridge-list is not a package name with settings; skipped',
-      'signals.homebridge-example: Bad Signal is not a signal name with settings; skipped',
-      'signals.homebridge-example: door is not a signal name with settings; skipped',
+      'signals: Bad Name is not a package name; skipped',
+      'signals: homebridge-pagerduty is not a package name; skipped',
+      'signals: a:b:c is not a package name; skipped',
+      'signals.homebridge-list is not an object; held until fixed (nothing is sent or removed)',
+      'signals.homebridge-example: Bad Signal is not a signal name; skipped',
+      'signals.homebridge-example.signals.door is not an object; it pages with the plugin\'s settings, and its switch is kept as it is until fixed',
       'signals: @scope/homebridge-x appears twice; the second entry is skipped',
     ])
   })
 
-  it('warns about a signals value that is not an object, and a signals list that is not one either', () => {
-    expect(validateConfig(base({ signals: ['homebridge-example'] })).warnings).toEqual(['signals is not an object; no plugin may page'])
-    expect(validateConfig(base({ signals: { 'homebridge-example': { allow: true, signals: [] } } })).warnings)
-      .toEqual(['signals.homebridge-example.signals is not an object; its signals use the plugin\'s settings'])
+  it('holds every signal when the signals value is not an object', () => {
+    const result = validateConfig(base({ signals: ['homebridge-example'] }))
+
+    expect(result.status).toBe('ok')
+    expect(result.config?.heldSignals).toEqual({ all: true, plugins: [], switches: { plugins: [], signals: [] } })
+    expect(result.warnings).toEqual(['signals is not an object; every plugin\'s signals are held until fixed (nothing is sent or removed)'])
+  })
+
+  it('holds a plugin whose allow is not true or false, because whether it may page is unknown', () => {
+    const result = validateConfig(base({ signals: { 'homebridge-example': { allow: 'true' } } }))
+
+    expect(result.config?.signalPlugins).toEqual([])
+    expect(result.config?.heldSignals.plugins).toEqual(['homebridge-example'])
+    expect(result.warnings).toEqual(['signals.homebridge-example.allow is not true or false; held until fixed (nothing is sent or removed)'])
+  })
+
+  it('keeps paging a plugin whose signals list is not an object, and keeps its switches as they are', () => {
+    const result = validateConfig(base({ signals: { 'homebridge-example': { allow: true, signals: [] as unknown as Record<string, unknown> } } }))
+
+    expect(result.config?.signalPlugins).toEqual([{ plugin: 'homebridge-example', allow: true, signals: [] }])
+    expect(result.config?.heldSignals.switches.plugins).toEqual(['homebridge-example'])
+    expect(result.warnings).toEqual([
+      'signals.homebridge-example.signals is not an object; its signals page with the plugin\'s settings, and their switches are kept as it is until fixed',
+    ])
+  })
+
+  it('reads null as not set, so a tool that writes null changes nothing', () => {
+    const result = validateConfig(base({
+      signals: {
+        'homebridge-example': { allow: true, signals: { door: { enabled: null, switch: null, bypassMaintenance: null } } },
+        'homebridge-other': { allow: null, signals: null },
+      },
+    }))
+
+    expect(result.warnings).toEqual([])
+    expect(result.config?.heldSignals).toEqual({ all: false, plugins: [], switches: { plugins: [], signals: [] } })
+    expect(result.config?.signalPlugins[0]!.signals[0]).toEqual(expect.objectContaining({ enabled: true, switch: false, bypassMaintenance: false }))
+    expect(result.config?.signalPlugins[1]).toEqual({ plugin: 'homebridge-other', allow: false, signals: [] })
+  })
+
+  it('keeps paging a signal whose checkboxes are not true or false: the default, and its switch kept as it is', () => {
+    const result = validateConfig(base({ signals: { 'homebridge-example': { allow: true, signals: { door: { switch: 'yes', enabled: 1, bypassMaintenance: 'no' } } } } }))
+
+    expect(result.config?.signalPlugins[0]!.signals[0]).toEqual(expect.objectContaining({ signal: 'door', enabled: true, switch: false, bypassMaintenance: false }))
+    expect(result.config?.heldSignals.switches.signals).toEqual(['homebridge-example/door'])
+    expect(result.warnings).toEqual([
+      'signals.homebridge-example.signals.door.switch is not true or false; the signal still pages, and its switch is kept as it is until fixed',
+      'signals.homebridge-example.signals.door.enabled is not true or false; using true',
+      'signals.homebridge-example.signals.door.bypassMaintenance is not true or false; using false',
+    ])
   })
 
   it('caps the number of plugins and of signals per plugin', () => {
@@ -350,7 +402,85 @@ describe('levelSwitchName', () => {
 
     const name = levelSwitchName('n'.repeat(64), 'warning')
     expect(name).toHaveLength(64)
-    expect(name.endsWith('\u2026 Warning')).toBe(true)
+    expect(name.endsWith('n Warning')).toBe(true)
+    expect(HOMEKIT_NAME_PATTERN.test(name)).toBe(true)
+  })
+
+  it('never cuts a character that takes two UTF-16 units in half', () => {
+    const name = levelSwitchName('\u{1D400}'.repeat(30), 'critical')
+
+    expect(name.length).toBeLessThanOrEqual(64)
+    expect(name).toBe(`${'\u{1D400}'.repeat(27)} Critical`)
+    expect(HOMEKIT_NAME_PATTERN.test(name)).toBe(true)
+  })
+
+  it('cuts a long prefix back to a letter or digit, never leaving an ellipsis or a trailing space', () => {
+    const name = levelSwitchName('Basement Sump Pump Water Level Above The Alarm Line Again', 'critical')
+
+    expect(name).toBe('Basement Sump Pump Water Level Above The Alarm Line Aga Critical')
+    expect(name.length).toBeLessThanOrEqual(64)
+    expect(HOMEKIT_NAME_PATTERN.test(name)).toBe(true)
+    expect(HOMEKIT_NAME_PATTERN.test(levelSwitchName(`${'a'.repeat(54)} b`, 'critical'))).toBe(true)
+  })
+})
+
+describe('homeKitName', () => {
+  it.each([
+    ['Leak', 'Leak'],
+    ["Kid's Room", "Kid's Room"],
+    ['Sump (basement)', 'Sump basement'],
+    ['Pump (B) 2', 'Pump (B) 2'],
+    ['Pump (B 2', 'Pump (B 2'],
+    ['Freezer  Two', 'Freezer  Two'],
+    ['Fire\u{1F525}\u{1F525}  Alarm', 'Fire Alarm'],
+    ['#1 Freezer', '1 Freezer'],
+    ['Sump!', 'Sump'],
+    ['Fire \u{1F525} Alarm', 'Fire Alarm'],
+    ['  --Garage  Door--  ', 'Garage  Door'],
+    ['\u{1F525}', ''],
+  ])('makes %p into %p', (value, expected) => {
+    expect(homeKitName(value)).toBe(expected)
+    if (expected.length > 0) {
+      expect(HOMEKIT_NAME_PATTERN.test(expected)).toBe(true)
+    }
+  })
+})
+
+describe('HomeKit names in config', () => {
+  it('cleans an alert prefix HomeKit would refuse, with a warning, and never holds the alert for it', () => {
+    const result = validateConfig(base({ alerts: [{ id: 'leak', name: '#1 Freezer!', summary: 'Water detected', levels: [{ severity: 'critical' }] }] }))
+
+    expect(result.config?.alerts[0]?.name).toBe('1 Freezer!')
+    expect(result.config?.alerts[0]?.levels[0]?.name).toBe('1 Freezer! Critical')
+    expect(result.config?.heldAlertIds).toEqual([])
+    expect(result.warnings).toContain('alert leak: name #1 Freezer! is not a valid HomeKit name; using 1 Freezer!')
+  })
+
+  it('keeps a prefix that is valid once the severity follows it', () => {
+    const result = validateConfig(base({ alerts: [{ id: 'leak', name: 'Sump (basement)', summary: 'Water detected', levels: [{ severity: 'critical' }] }] }))
+
+    expect(result.config?.alerts[0]?.levels[0]?.name).toBe('Sump (basement) Critical')
+    expect(result.warnings).toEqual([])
+  })
+
+  it('falls back to the alert id when the prefix has no letters or digits', () => {
+    const result = validateConfig(base({ alerts: [{ id: 'leak', name: '\u{1F525}\u{1F525}', summary: 'Water detected', levels: [{ severity: 'critical' }] }] }))
+
+    expect(result.config?.alerts[0]?.levels[0]?.name).toBe('leak Critical')
+  })
+
+  it('cleans an optional accessory name, or uses the default when nothing is left', () => {
+    const result = validateConfig(base({
+      maintenance: { switch: true, name: 'Maintenance!' },
+      options: { deliveryFaultSensorName: '***' },
+    }))
+
+    expect(result.config?.maintenance.name).toBe('Maintenance')
+    expect(result.config?.options.deliveryFaultSensorName).toBe('PagerDuty Delivery')
+    expect(result.warnings).toEqual(expect.arrayContaining([
+      'maintenance.name Maintenance! is not a valid HomeKit name; using Maintenance',
+      'options.deliveryFaultSensorName *** is not a valid HomeKit name; using PagerDuty Delivery',
+    ]))
   })
 })
 

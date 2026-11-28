@@ -46,6 +46,12 @@ export declare class StateStore {
     private readonly write;
     private chain;
     /**
+     * The snapshot the next queued write will take, while that write has not
+     * started. A later save replaces it, so a burst of changes costs one write
+     * after the one in progress, not one each.
+     */
+    private queued;
+    /**
      * What a dry-run save puts back. Delivery and the key fingerprint are loaded
      * from disk. {@link retainDelivered} can add resolve-sweep records on top,
      * because those are work the next real start still has to do.
@@ -64,8 +70,10 @@ export declare class StateStore {
     retainDelivered(delivered: PersistedState['delivered']): void;
     /**
      * Persist a snapshot. Writes are serialized, so the file always ends up
-     * holding the most recent one. Never rejects: a failed write is logged, and
-     * the next change writes the whole state again.
+     * holding the most recent one. Saves that arrive while a write is in progress
+     * are merged: only the newest of them is written next, because each one
+     * holds the whole state. Never rejects: a failed write is logged, and the
+     * next change writes the whole state again.
      */
     save(state: PersistedState): Promise<void>;
     /** Resolves once every queued write has finished. */

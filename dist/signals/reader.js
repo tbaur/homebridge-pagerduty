@@ -101,14 +101,12 @@ class SignalReader {
             db.exec(`PRAGMA busy_timeout = ${settings_1.READER_BUSY_TIMEOUT_MS}`);
             db.exec(schema_1.SIGNAL_SCHEMA_SQL);
             this.tightenModes();
-            const placeholders = this.options.allowed.map(() => '?').join(', ');
             const stats = (0, node_fs_1.statSync)(this.options.path);
             this.connection = {
                 db,
                 dev: stats.dev,
                 ino: stats.ino,
-                rows: this.options.allowed.length === 0 ? undefined : db.prepare('SELECT plugin, signal, active, severity, summary, updated_at FROM signals '
-                    + `WHERE plugin IN (${placeholders}) ORDER BY updated_at DESC LIMIT ${settings_1.MAX_SIGNAL_ROWS + 1}`),
+                rows: this.prepareRows(db),
                 catalog: db.prepare('SELECT plugin, signal, severity, summary FROM signals WHERE plugin <> ? '
                     + `ORDER BY plugin, signal LIMIT ${settings_1.MAX_CATALOG_SCAN_ROWS}`),
                 dataVersion: db.prepare('PRAGMA data_version'),
@@ -119,6 +117,23 @@ class SignalReader {
             db.close();
             throw error;
         }
+    }
+    /**
+     * The allowlisted rows, newest first, one past the cap.
+     *
+     * Integers are read as `bigint`. Without that, `node:sqlite` throws on any
+     * value above 2^53, so one row with `updated_at` in nanoseconds would fail
+     * every poll and freeze every plugin's signals. `validateRow` converts.
+     */
+    prepareRows(db) {
+        if (this.options.allowed.length === 0) {
+            return undefined;
+        }
+        const placeholders = this.options.allowed.map(() => '?').join(', ');
+        const rows = db.prepare('SELECT plugin, signal, active, severity, summary, updated_at FROM signals '
+            + `WHERE plugin IN (${placeholders}) ORDER BY updated_at DESC LIMIT ${settings_1.MAX_SIGNAL_ROWS + 1}`);
+        rows.setReadBigInts(true);
+        return rows;
     }
     read(connection) {
         const version = Number(connection.dataVersion.get()?.data_version);

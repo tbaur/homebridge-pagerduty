@@ -210,6 +210,51 @@ describe('Sender', () => {
     expect(h.log.lines('warn')[0]).toBe('PagerDuty is rate limiting events (HTTP 429); retrying in 30s')
   })
 
+  it('retries a 4xx that PagerDuty does not document on the slow backoff instead of dropping the event', async () => {
+    const h = harness({ random: () => 0 })
+    h.queue.push(trigger('a'))
+    h.answers.push(status(403))
+
+    h.sender.wake()
+    await settle()
+    expect(h.rejected).toEqual([])
+    expect(h.sleeps.delays).toEqual([30_000])
+    expect(h.log.lines('warn')).toEqual(['PagerDuty refused the request (HTTP 403); retrying in 30s'])
+
+    h.sleeps.releaseNext()
+    await settle()
+    expect(h.delivered).toEqual(['a'])
+    expect(h.log.lines('info')).toContain('PagerDuty recovered after 1 min')
+  })
+
+  it('says nothing and counts nothing when shutdown aborts the request in flight', async () => {
+    const h = harness()
+    let abort: (error: Error) => void = () => undefined
+    const sender = new Sender({
+      nextAction: () => h.queue[0],
+      post: () => new Promise((_resolve, reject) => {
+        abort = reject
+      }),
+      onDelivered: () => undefined,
+      onRejected: () => undefined,
+      countSuperseded: () => 0,
+      onRequest: (_duration, ok) => h.requests.push(ok),
+      log: h.log,
+      sleep: h.sleeps.sleep,
+    })
+    h.queue.push(trigger('a'))
+    sender.wake()
+    await settle()
+
+    const stopping = sender.stop()
+    abort(new Error('request aborted'))
+    await stopping
+
+    expect(h.log.lines('warn')).toEqual([])
+    expect(h.requests).toEqual([])
+    expect(h.sleeps.delays).toEqual([])
+  })
+
   it('treats a resolve that fails as an outage but not as a superseded trigger', async () => {
     const h = harness()
     h.queue.push({ kind: 'resolve', key: 'a', label: 'a', dedupKey: 'x', hash: 'h' })

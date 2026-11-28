@@ -22,6 +22,7 @@ exports.applyRows = applyRows;
 exports.applySignalSwitchWrite = applySignalSwitchWrite;
 exports.pruneSignals = pruneSignals;
 exports.applyKeyChange = applyKeyChange;
+const settings_1 = require("../settings");
 const schema_1 = require("../signals/schema");
 const model_1 = require("./model");
 const MINUTE_MS = 60_000;
@@ -134,7 +135,7 @@ function nextDeadline(state, alerts) {
  * is known to be complete.
  */
 function applyRows(state, update) {
-    const result = { changed: [], dirty: false };
+    const result = { changed: [], dirty: false, timeOutOfRange: [] };
     const present = new Set();
     for (const row of update.rows) {
         if (!update.allowed.includes(row.plugin)) {
@@ -150,9 +151,12 @@ function applyRows(state, update) {
             }
             continue;
         }
-        const changedAt = row.updatedAt > 0 && row.updatedAt <= update.now ? row.updatedAt : update.now;
-        state.rowsSeen[key] = { active: row.active, severity: row.severity, summary: row.summary, changedAt };
-        driveSwitch({ state, update, key, on: row.active, at: changedAt });
+        const changedAt = changeTime(row.updatedAt, update.now);
+        if (changedAt.outOfRange) {
+            result.timeOutOfRange.push(key);
+        }
+        state.rowsSeen[key] = { active: row.active, severity: row.severity, summary: row.summary, changedAt: changedAt.at };
+        driveSwitch({ state, update, key, on: row.active, at: changedAt.at });
         result.changed.push(key);
         result.dirty = true;
     }
@@ -160,6 +164,22 @@ function applyRows(state, update) {
         clearMissingRows(state, update, present, result);
     }
     return result;
+}
+/**
+ * When a row change happened. `updated_at` when it is a plausible time, and
+ * otherwise the time it was read.
+ *
+ * A future time is the clock. So is one more than {@link MAX_SIGNAL_TIME_AGE_MS}
+ * old, which is what a writer that stores seconds produces. Kept, such a time
+ * would be older than any switch a person flipped, and the row could never set
+ * that switch again.
+ */
+function changeTime(updatedAt, now) {
+    const tooOld = updatedAt <= 0 || updatedAt < now - settings_1.MAX_SIGNAL_TIME_AGE_MS;
+    if (tooOld || updatedAt > now) {
+        return { at: now, outOfRange: tooOld || updatedAt > now + settings_1.SIGNAL_TIME_SKEW_MS };
+    }
+    return { at: updatedAt, outOfRange: false };
 }
 function clearMissingRows(state, update, present, result) {
     for (const [key, seen] of Object.entries(state.rowsSeen)) {
@@ -196,18 +216,20 @@ function applySignalSwitchWrite(state, refKey, write) {
  * state for signals that no longer have a switch.
  *
  * Delivered records stay, so the reconciler still resolves anything that was
- * open. Only the memory of the row or switch goes.
+ * open. Only the memory of the row or switch goes. A held signal or held
+ * switch keeps both, because its settings could not be read and nobody chose
+ * to remove it.
  */
 function pruneSignals(state, keep) {
     let changed = false;
     for (const key of Object.keys(state.rowsSeen)) {
-        if (!keep.allowed.includes(key.slice(0, key.lastIndexOf('/')))) {
+        if (!keep.allowed.includes(key.slice(0, key.lastIndexOf('/'))) && !keep.held(key)) {
             delete state.rowsSeen[key];
             changed = true;
         }
     }
     for (const key of Object.keys(state.switches)) {
-        if (!keep.switches.has(key)) {
+        if (!keep.switches.has(key) && !keep.held(key)) {
             delete state.switches[key];
             changed = true;
         }

@@ -32,11 +32,18 @@ One request is in flight at a time, because there is one endpoint and one sender
 | Status | What happens |
 |---|---|
 | `202`, or any other `2xx` | Accepted. The plugin records the `dedup_key` and severity of the request it sent, never the state at the moment the response arrives. A `2xx` other than `202` also logs a `warn`, because PagerDuty does not document one. |
+| `400`, `413`, `422` | Rejected: the event itself is wrong, so sending it again cannot help. PagerDuty documents `400`; the other two say the same about the body. Not retried. The reason from PagerDuty's `message` and `errors` is logged, redacted and length-capped. The rejected state is remembered so it is not resent, and the delivery sensor opens. The alert is tried again as soon as it changes, or after the plugin is upgraded or the key, region or source changes. |
 | `408`, `429` | Retried with equal jitter: wait at least half the base, plus a random amount up to the other half. The base starts at 60 seconds and doubles to 5 minutes. A `Retry-After` header wins when it asks for longer, up to 15 minutes. |
-| Any other `4xx` | Rejected. Not retried. The reason from PagerDuty's `errors` array is logged, redacted and length-capped. The rejected state is remembered so it is not resent, and the delivery sensor opens. The alert is tried again as soon as it changes, or after the plugin is upgraded or the key, region or source changes. |
+| Any other `4xx` | PagerDuty does not document one, so it more likely comes from a proxy or an edge in front of PagerDuty than from the event. Retried on the same backoff as `429`, and logged as `PagerDuty refused the request`. Treating it as a rejection would drop every page until each alert changed. The delivery sensor opens once a page has waited 2 minutes. |
 | `3xx`, `5xx`, timeout, network error | Retried with full jitter: a random wait up to the base, which starts at 5 seconds and doubles to 5 minutes. Redirects are never followed. |
 
 An outage logs one `warn` when it starts, repeats it at most hourly, and logs one `info` when PagerDuty answers again.
+
+### Send order and flapping
+
+The sender sends resolves first, then new alerts and severity raises, then summary updates. A summary update tells on-call nothing new, so it never waits in front of a page.
+
+An alert that has sent 5 triggers in 10 minutes is flapping. Its next new alert or summary update waits until the oldest of those 5 is 10 minutes old, and then its current state goes out. One `warn` says so for each spell. A severity raise and a resolve are never held: neither can flap, because lowering sends nothing, and each tells on-call something new. This keeps one flapping condition from pushing the shared sender into PagerDuty's rate limit, whose backoff would delay every other page.
 
 The connection deadline is 5 seconds and the whole request must finish in 30. A response larger than 64 KiB is refused.
 

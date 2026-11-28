@@ -70,6 +70,11 @@ export interface RowsResult {
     changed: string[];
     /** True when anything at all was written, including a summary. */
     dirty: boolean;
+    /**
+     * Changed rows whose `updated_at` was not a plausible time in Unix
+     * milliseconds, by `<plugin>/<signal>`. Their change is timed by the clock.
+     */
+    timeOutOfRange: string[];
 }
 /**
  * Fold a successful read of the signal store into state.
@@ -93,11 +98,14 @@ export declare function applySignalSwitchWrite(state: PersistedState, refKey: st
  * state for signals that no longer have a switch.
  *
  * Delivered records stay, so the reconciler still resolves anything that was
- * open. Only the memory of the row or switch goes.
+ * open. Only the memory of the row or switch goes. A held signal or held
+ * switch keeps both, because its settings could not be read and nobody chose
+ * to remove it.
  */
 export declare function pruneSignals(state: PersistedState, keep: {
     allowed: readonly string[];
     switches: ReadonlySet<string>;
+    held: (refKey: string) => boolean;
 }): boolean;
 /**
  * Handle a changed routing key.

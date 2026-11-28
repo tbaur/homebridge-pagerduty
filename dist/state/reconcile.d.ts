@@ -21,6 +21,14 @@
  *   PagerDuty never lowers an alert, and the plugin does not pretend it can.
  * - A held (invalid) config entry: nothing, in either direction.
  * - An action whose hash matches an outstanding rejection: not resent.
+ * - A new alert or a summary update for a target that is flapping (see
+ *   `damped`): held until the flapping stops counting. A severity raise is
+ *   not held, because it cannot flap (lowering sends nothing) and it is the
+ *   page that tells on-call it got worse. Resolves are never held.
+ *
+ * Send order: resolves, then new alerts and severity raises, then summary
+ * updates, each group by key. A summary update tells on-call nothing new, so
+ * it never waits in front of a page.
  */
 import type { Region, Severity } from '../types';
 import type { DeliveredRecord, DesiredTarget, EventDetails, RejectedRecord } from './model';
@@ -53,10 +61,12 @@ export interface ResolveAction {
 export type Action = TriggerAction | ResolveAction;
 /** Every gap, sorted by what may happen to it. */
 export interface Plan {
-    /** In send order: resolves first, then triggers, each by key. */
+    /** In send order: resolves, then opens and raises, then summary updates, each by key. */
     sendable: Action[];
     /** Target keys with a trigger held by maintenance. */
     heldByMaintenance: string[];
+    /** Target keys with a trigger held because the target is flapping. */
+    damped: string[];
     /** Target keys whose gap matches an outstanding rejection. */
     rejected: string[];
 }
@@ -66,6 +76,8 @@ export interface ReconcileInput {
     delivered: Readonly<Record<string, DeliveredRecord>>;
     rejected: Readonly<Record<string, RejectedRecord>>;
     maintenanceOn: boolean;
+    /** Target keys that have sent too many triggers recently. Their opens and summary updates wait. */
+    damped: ReadonlySet<string>;
     hashContext: HashContext;
 }
 /**

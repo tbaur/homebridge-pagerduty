@@ -130,6 +130,77 @@ describe('switches', () => {
     ])
   })
 
+  it('holds the triggers of an alert that flaps, sends its current state later, and never holds a resolve', async () => {
+    const h = start()
+    for (let index = 0; index < 5; index += 1) {
+      h.controller.setLevel('leak', 'critical', true)
+      await flush()
+      h.controller.setLevel('leak', 'critical', false)
+      await flush()
+      jest.advanceTimersByTime(MINUTE)
+    }
+
+    h.controller.setLevel('leak', 'critical', true)
+    await flush()
+    expect(h.api.actions.filter((action) => action.startsWith('trigger'))).toHaveLength(5)
+    expect(h.log.lines('warn')).toEqual([
+      'Zone One Leak: 5 triggers in 10 min; holding new triggers for up to 5 min, then sending the current state. Resolves still go out',
+    ])
+    expect(h.controller.gauges().damped).toBe(1)
+
+    jest.advanceTimersByTime(3 * MINUTE)
+    expect(h.controller.isDeliveryFault()).toBe(false)
+
+    jest.advanceTimersByTime(2 * MINUTE)
+    await flush()
+    expect(h.api.actions.filter((action) => action.startsWith('trigger'))).toHaveLength(6)
+    expect(h.api.actions.filter((action) => action.startsWith('resolve'))).toHaveLength(5)
+    expect(h.controller.gauges().damped).toBe(0)
+
+    jest.advanceTimersByTime(20 * MINUTE)
+    h.controller.setLevel('leak', 'critical', false)
+    await flush()
+    h.controller.setLevel('leak', 'critical', true)
+    await flush()
+    expect(h.api.actions.slice(-2)).toEqual(['resolve homebridge/leak', 'trigger homebridge/leak critical'])
+    expect(h.log.lines('warn')).toHaveLength(1)
+  })
+
+  it('sends a damped alert\'s raise and its resolve at once', async () => {
+    const h = start(resolvedConfig({ alerts: [leveledAlert('freezer', ['warning', 'critical'])] }))
+    for (let index = 0; index < 5; index += 1) {
+      h.controller.setLevel('freezer', 'warning', true)
+      await flush()
+      if (index < 4) {
+        h.controller.setLevel('freezer', 'warning', false)
+        await flush()
+      }
+    }
+
+    h.controller.setLevel('freezer', 'critical', true)
+    await flush()
+    expect(h.api.actions.at(-1)).toBe('trigger homebridge/freezer critical')
+    expect(h.controller.gauges().damped).toBe(0)
+
+    h.controller.setLevel('freezer', 'critical', false)
+    h.controller.setLevel('freezer', 'warning', false)
+    await flush()
+    expect(h.api.actions.at(-1)).toBe('resolve homebridge/freezer')
+  })
+
+  it('warns once per spell of damping, however often the alert flaps within it', async () => {
+    const h = start()
+    for (let index = 0; index < 9; index += 1) {
+      h.controller.setLevel('leak', 'critical', true)
+      await flush()
+      h.controller.setLevel('leak', 'critical', false)
+      await flush()
+    }
+
+    expect(h.api.actions.filter((action) => action.startsWith('trigger'))).toHaveLength(5)
+    expect(h.log.lines('warn')).toHaveLength(1)
+  })
+
   it('ignores writes for unknown alerts and repeated writes that change nothing', async () => {
     const h = start()
 
@@ -593,6 +664,41 @@ describe('the signal store', () => {
     expect(h.api.bodies).toEqual([])
   })
 
+  it('leaves a plugin\'s open alert alone when its settings cannot be read', async () => {
+    const first = start(resolvedConfig({ alerts: [], signalPlugins: PLUGINS }), { createReader: scriptedReader([rows([row()])]) })
+    await flush()
+
+    const config = resolvedConfig({ alerts: [], heldSignals: { all: false, plugins: ['homebridge-example'], switches: { plugins: [], signals: [] } } })
+    await first.controller.stop()
+    running = running.filter((entry) => entry !== first.controller)
+    const second = start(config, { api: first.api, createReader: scriptedReader([rows([], { catalog: [entry('homebridge-example', 'door')] })]) })
+    await flush()
+
+    expect(second.api.actions).toEqual(['trigger homebridge/homebridge-example/door warning'])
+    expect(Object.keys((await stateOnDisk(second)).rowsSeen)).toEqual(['homebridge-example/door'])
+    expect(second.log.lines('info').filter((line) => line.includes('allow it under Plugin Signals'))).toEqual([])
+  })
+
+  it('keeps paging a signal whose switch setting cannot be read, and keeps its switch following the row', async () => {
+    const switched = [allowedPlugin('homebridge-example', [signal({ signal: 'door', switch: true, switchName: 'Zone Two' })])]
+    const first = start(resolvedConfig({ alerts: [], signalPlugins: switched }), { createReader: scriptedReader([rows([row({ active: false })])]) })
+    await flush()
+
+    const config = resolvedConfig({
+      alerts: [],
+      signalPlugins: PLUGINS,
+      heldSignals: { all: false, plugins: [], switches: { plugins: [], signals: ['homebridge-example/door'] } },
+    })
+    await first.controller.stop()
+    running = running.filter((entry) => entry !== first.controller)
+    const second = start(config, { api: first.api, createReader: scriptedReader([rows([row({ active: false })]), rows([row({ active: true, updatedAt: Date.now() })])]) })
+    jest.advanceTimersByTime(2_000)
+    await flush()
+
+    expect(second.api.actions).toEqual(['trigger homebridge/homebridge-example/door warning'])
+    expect((await stateOnDisk(second)).switches['homebridge-example/door']?.on).toBe(true)
+  })
+
   it('resolves what a plugin had open once it is no longer allowed', async () => {
     const first = start(resolvedConfig({ alerts: [], signalPlugins: PLUGINS }), { createReader: scriptedReader([rows([row()])]) })
     await flush()
@@ -655,6 +761,38 @@ describe('the signal store', () => {
     expect(h.log.lines('warn')).toEqual([])
     expect(h.log.lines('debug')).toContain('signal store unavailable (busy); keeping the last rows read')
     expect(h.log.lines('info')).not.toContain('signal store readable again')
+  })
+
+  it('warns once a busy store has been busy long enough to open the sensor', async () => {
+    const busy: PollResult = { kind: 'unavailable', reason: 'busy' }
+    const h = start(resolvedConfig({ alerts: [], signalPlugins: PLUGINS }), {
+      createReader: scriptedReader([rows([]), ...Array.from({ length: 200 }, () => busy)]),
+    })
+    await flush()
+
+    jest.advanceTimersByTime(5 * MINUTE - 2_000)
+    expect(h.log.lines('warn')).toEqual([])
+
+    jest.advanceTimersByTime(4_000)
+    expect(h.log.lines('warn')).toEqual(['signal store unavailable (busy); keeping the last rows read'])
+    expect(h.controller.isDeliveryFault()).toBe(true)
+  })
+
+  it('names a plugin once when its updated_at is not Unix milliseconds', async () => {
+    const seconds = Math.floor(Date.now() / 1_000)
+    const h = start(resolvedConfig({ alerts: [], signalPlugins: PLUGINS }), {
+      createReader: scriptedReader([
+        rows([row({ updatedAt: seconds })]),
+        rows([row({ active: false, updatedAt: seconds + 60 })]),
+        rows([row({ updatedAt: Date.now() })]),
+      ]),
+    })
+    jest.advanceTimersByTime(4_000)
+    await flush()
+
+    expect(h.log.lines('info').filter((line) => line.includes('Unix milliseconds'))).toEqual([
+      'signal store: homebridge-example wrote an updated_at that is not a time in Unix milliseconds; using the time it was read',
+    ])
   })
 
   it('lists every plugin\'s signals, and reports a change when a name or its severity changes', () => {

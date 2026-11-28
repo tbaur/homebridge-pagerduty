@@ -145,6 +145,23 @@ describe('formatStartupReport', () => {
       .toBeLessThan(lines.findIndex((line) => line.startsWith('Maintenance switch:')))
   })
 
+  it('reports held signal settings instead of what the plugin writes', () => {
+    const config = resolvedConfig({
+      signalPlugins: [allowedPlugin('homebridge-example')],
+      heldSignals: { all: false, plugins: ['homebridge-stranger'], switches: { plugins: ['homebridge-other'], signals: ['homebridge-example/flood'] } },
+    })
+    const catalog = [...written('homebridge-example', ['flood']), ...written('homebridge-stranger', ['x'])]
+
+    expect(withCatalog(config, catalog).filter((line) => line.startsWith('Signal'))).toEqual([
+      'Signals from homebridge-stranger held until its entry is fixed; nothing is sent or removed for it',
+      'Signal switches of homebridge-other kept as they are until its signals entry is fixed; its signals still page',
+      'Signal switch of homebridge-example/flood kept as it is until its entry is fixed; the signal still pages',
+      'Signals from homebridge-example: flood',
+    ])
+    expect(withCatalog(resolvedConfig({ heldSignals: { all: true, plugins: [], switches: { plugins: [], signals: [] } } }), catalog).filter((line) => line.includes('ignals')))
+      .toEqual(['Plugin Signals held until the signals setting is fixed; nothing is sent or removed for any plugin'])
+  })
+
   it('reports each signal switch with the signal it follows', () => {
     const config = resolvedConfig({
       signalPlugins: [allowedPlugin('homebridge-example', [signal({ signal: 'door', switch: true, switchName: 'Zone Two' })])],

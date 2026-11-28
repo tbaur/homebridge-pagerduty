@@ -31,7 +31,7 @@ const reconcile_1 = require("./state/reconcile");
 const store_1 = require("./state/store");
 const errors_1 = require("./utils/errors");
 const redact_1 = require("./utils/redact");
-const EMPTY_PLAN = { sendable: [], heldByMaintenance: [], rejected: [] };
+const EMPTY_PLAN = { sendable: [], heldByMaintenance: [], damped: [], rejected: [] };
 /** Owns desired and delivered state and keeps PagerDuty in line with it. */
 class AlertController {
     options;
@@ -49,6 +49,12 @@ class AlertController {
     catalogListeners = [];
     abort = new AbortController();
     knownForeignWriters = new Set();
+    /** Plugins already named for writing an `updated_at` that is not Unix milliseconds. */
+    knownBadClocks = new Set();
+    /** When each target's recent triggers were accepted, oldest first. In memory only. */
+    recentTriggers = new Map();
+    /** Damped targets already named in the log. */
+    dampedWarned = new Set();
     outageGapKeys = new Set();
     state;
     plan = EMPTY_PLAN;
@@ -113,7 +119,11 @@ class AlertController {
             this.pendingRowSweep = this.allowed.length > 0;
             this.retainSweep();
         }
-        (0, mutations_1.pruneSignals)(state, { allowed: this.allowed, switches: new Set(this.switches.keys()) });
+        (0, mutations_1.pruneSignals)(state, {
+            allowed: this.allowed,
+            switches: new Set(this.switches.keys()),
+            held: (refKey) => (0, config_1.isSwitchHeld)(this.config, refKey),
+        });
         this.forgetRemovedAlerts();
         if (state.maintenance.on && !this.config.maintenance.switch) {
             (0, mutations_1.applyMaintenance)(state, { on: false, at: this.now(), maxMinutes: this.config.maintenance.maxMinutes });
@@ -133,6 +143,7 @@ class AlertController {
         clearTimeout(this.timers.deadline);
         clearInterval(this.timers.poll);
         clearInterval(this.timers.health);
+        clearTimeout(this.timers.damping);
         this.abort.abort();
         await this.sender.stop();
         this.reader?.close();
@@ -212,6 +223,7 @@ class AlertController {
             openAlerts: Object.keys(this.requireState().delivered).length,
             pending: this.plan.sendable.length,
             heldByMaintenance: this.plan.heldByMaintenance.length,
+            damped: this.plan.damped.length,
             rejected: this.plan.rejected.length,
             deliveryFault: this.fault,
             storeOk: this.allowed.length === 0 ? null : this.storeUnreadableSince === null,
@@ -226,11 +238,14 @@ class AlertController {
     }
     reconcileNow() {
         const state = this.requireState();
+        const now = this.now();
+        const damped = this.dampedKeys(now);
         const plan = (0, reconcile_1.reconcile)({
             desired: (0, desired_1.computeDesired)(this.config, state),
             delivered: state.delivered,
             rejected: state.rejected,
             maintenanceOn: state.maintenance.on,
+            damped,
             hashContext: {
                 routingKeyFingerprint: state.routingKeyFingerprint ?? '',
                 region: this.config.region,
@@ -238,7 +253,8 @@ class AlertController {
             },
         });
         this.pruneRejections(plan);
-        this.health.observe(plan, this.now());
+        this.noteDamping(plan, damped, now);
+        this.health.observe(plan, now);
         if (this.sender.inOutage) {
             for (const action of plan.sendable) {
                 if (action.kind === 'trigger') {
@@ -283,6 +299,7 @@ class AlertController {
     recordDelivered(action) {
         const state = this.requireState();
         if (action.kind === 'trigger') {
+            this.recentTriggers.set(action.key, [...(this.recentTriggers.get(action.key) ?? []), this.now()]);
             const existing = state.delivered[action.key];
             state.delivered[action.key] = {
                 dedupKey: action.dedupKey,
@@ -317,6 +334,58 @@ class AlertController {
         }
         this.outageGapKeys.clear();
         return count;
+    }
+    // --- Flap damping ----------------------------------------------------------------
+    /** Targets that sent {@link FLAP_MAX_TRIGGERS} triggers within the window. Forgets older triggers. */
+    dampedKeys(now) {
+        const damped = new Set();
+        for (const [key, times] of this.recentTriggers) {
+            const recent = times.filter((time) => now - time < settings_1.FLAP_WINDOW_MS);
+            if (recent.length === 0) {
+                this.recentTriggers.delete(key);
+                continue;
+            }
+            this.recentTriggers.set(key, recent);
+            if (recent.length >= settings_1.FLAP_MAX_TRIGGERS) {
+                damped.add(key);
+            }
+        }
+        return damped;
+    }
+    /** When a damped target's count falls below the limit: its oldest counted trigger leaves the window. */
+    dampingEndsAt(key) {
+        const times = this.recentTriggers.get(key) ?? [];
+        return (times[times.length - settings_1.FLAP_MAX_TRIGGERS] ?? 0) + settings_1.FLAP_WINDOW_MS;
+    }
+    /**
+     * Warn once per spell of damping, and wake the sender when the first one
+     * ends. A spell lasts until the target's window clears, not until its held
+     * trigger goes away: a flapping alert closes and reopens within one spell,
+     * and must not warn each time.
+     */
+    noteDamping(plan, damped, now) {
+        for (const key of this.dampedWarned) {
+            if (!damped.has(key)) {
+                this.dampedWarned.delete(key);
+            }
+        }
+        let soonest;
+        for (const key of plan.damped) {
+            const endsAt = this.dampingEndsAt(key);
+            soonest = Math.min(soonest ?? endsAt, endsAt);
+            if (!this.dampedWarned.has(key)) {
+                this.dampedWarned.add(key);
+                const minutes = Math.max(1, Math.ceil((endsAt - now) / 60_000));
+                this.log.warn(`${(0, redact_1.forLog)(this.labelFor(key))}: ${settings_1.FLAP_MAX_TRIGGERS} triggers in ${settings_1.FLAP_WINDOW_MS / 60_000} min; `
+                    + `holding new triggers for up to ${minutes} min, then sending the current state. Resolves still go out`);
+            }
+        }
+        clearTimeout(this.timers.damping);
+        this.timers.damping = undefined;
+        if (soonest !== undefined && !this.stopped) {
+            this.timers.damping = setTimeout(() => this.kick(), Math.max(0, soonest - now));
+            this.timers.damping.unref();
+        }
     }
     // --- Timers --------------------------------------------------------------------
     handleDeadlines() {
@@ -458,7 +527,8 @@ class AlertController {
     }
     applySignalRows(result) {
         for (const entry of result.catalog) {
-            if (!this.allowed.includes(entry.plugin) && !this.knownForeignWriters.has(entry.plugin)) {
+            const named = this.knownForeignWriters.has(entry.plugin) || (0, config_1.isSignalHeld)(this.config, (0, schema_1.signalRefKey)(entry));
+            if (!this.allowed.includes(entry.plugin) && !named) {
                 this.knownForeignWriters.add(entry.plugin);
                 this.log.info(`signal store: ${(0, redact_1.forLog)(entry.plugin)} writes signals; allow it under Plugin Signals to page for it`);
             }
@@ -474,9 +544,10 @@ class AlertController {
             rows: result.rows,
             complete: result.complete,
             allowed: this.allowed,
-            switches: new Set(this.switches.keys()),
+            switches: this.drivenSwitches(state),
             now: this.now(),
         });
+        this.reportBadClocks(applied.timeOutOfRange);
         const swept = this.pendingRowSweep && this.sweepClosedRows();
         this.pendingRowSweep = false;
         if (swept) {
@@ -490,11 +561,35 @@ class AlertController {
             this.kick();
         }
     }
+    /**
+     * Switches a row change sets: every configured switch, plus a held switch
+     * that still has saved state, which keeps following its row as before.
+     */
+    drivenSwitches(state) {
+        const held = Object.keys(state.switches).filter((refKey) => (0, config_1.isSwitchHeld)(this.config, refKey));
+        return new Set([...this.switches.keys(), ...held]);
+    }
+    /** Name each plugin once whose `updated_at` had to be replaced by the clock. */
+    reportBadClocks(refKeys) {
+        for (const key of refKeys) {
+            const plugin = key.slice(0, key.lastIndexOf('/'));
+            if (!this.knownBadClocks.has(plugin)) {
+                this.knownBadClocks.add(plugin);
+                this.log.info(`signal store: ${(0, redact_1.forLog)(plugin)} wrote an updated_at that is not a time in Unix milliseconds; using the time it was read`);
+            }
+        }
+    }
+    /**
+     * A busy store is routine and logs at debug, until it has been busy long
+     * enough to open the delivery sensor. Then it warns like any other cause, so
+     * the sensor never opens without a line that says why.
+     */
     noteStoreUnavailable(reason) {
         const now = this.now();
         this.storeUnreadableSince ??= now;
         const line = `signal store unavailable (${reason}); keeping the last rows read`;
-        if (reason !== 'busy' && now - this.lastStoreWarnAt >= settings_1.OUTAGE_REWARN_MS) {
+        const quietBusy = reason === 'busy' && now - this.storeUnreadableSince < settings_1.SIGNAL_STORE_FAULT_AFTER_MS;
+        if (!quietBusy && now - this.lastStoreWarnAt >= settings_1.OUTAGE_REWARN_MS) {
             this.lastStoreWarnAt = now;
             this.log.warn(line);
         }
@@ -550,7 +645,7 @@ class AlertController {
         const desired = (0, desired_1.computeDesired)(this.config, state);
         let swept = false;
         for (const target of desired.values()) {
-            if (target.key.startsWith('signal:') && !target.open && state.delivered[target.key] === undefined) {
+            if (target.key.startsWith(model_1.SIGNAL_TARGET_PREFIX) && !target.open && !target.held && state.delivered[target.key] === undefined) {
                 state.delivered[target.key] = { dedupKey: target.dedupKey, severity: 'info', openedAt: this.now() };
                 swept = true;
             }

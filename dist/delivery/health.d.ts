@@ -34,10 +34,4 @@ export declare class DeliveryHealth {
         now: number;
         storeUnreadableSince: number | null;
     }): DeliveryFaultCause[];
-    /** True when {@link causes} is not empty. */
-    isFault(input: {
-        plan: Plan;
-        now: number;
-        storeUnreadableSince: number | null;
-    }): boolean;
 }

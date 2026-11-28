@@ -28,13 +28,37 @@ function computeDesired(config, state) {
     }
     for (const refKey of signalRefKeys(config, state)) {
         const ref = (0, schema_1.parseSignalRef)(refKey);
-        const settings = ref === undefined ? undefined : (0, config_1.signalSettings)(config, ref);
+        const settings = ref === undefined || (0, config_1.isSignalHeld)(config, refKey) ? undefined : (0, config_1.signalSettings)(config, ref);
         if (settings?.enabled === true) {
-            const target = signalTarget(settings, config.source, state);
+            const target = signalTarget(settings, config.source, state, hasSwitch(config, state, settings));
             desired.set(target.key, target);
         }
     }
+    for (const refKey of heldSignalRefKeys(config, state)) {
+        const key = `${model_1.SIGNAL_TARGET_PREFIX}${refKey}`;
+        desired.set(key, (0, model_1.heldTarget)(key, refKey));
+    }
     return desired;
+}
+/**
+ * Every signal that state knows about and whose settings are held. Each gets a
+ * held target, so nothing is sent for it, in either direction.
+ */
+function heldSignalRefKeys(config, state) {
+    const delivered = Object.keys(state.delivered)
+        .filter((key) => key.startsWith(model_1.SIGNAL_TARGET_PREFIX))
+        .map((key) => key.slice(model_1.SIGNAL_TARGET_PREFIX.length));
+    const known = [...Object.keys(state.rowsSeen), ...Object.keys(state.switches), ...delivered];
+    return new Set(known.filter((refKey) => (0, config_1.isSignalHeld)(config, refKey)));
+}
+/**
+ * Whether a signal follows a switch. A held switch is unreadable in config,
+ * so saved switch state decides: it exists only for a signal that had a
+ * switch at the last start.
+ */
+function hasSwitch(config, state, settings) {
+    const refKey = (0, schema_1.signalRefKey)(settings);
+    return settings.switch || ((0, config_1.isSwitchHeld)(config, refKey) && state.switches[refKey] !== undefined);
 }
 /** Signals with a row from an allowed plugin, plus signals with a switch but no row yet. */
 function signalRefKeys(config, state) {
@@ -43,12 +67,17 @@ function signalRefKeys(config, state) {
     for (const signal of (0, config_1.signalSwitches)(config)) {
         keys.add((0, schema_1.signalRefKey)(signal));
     }
+    for (const refKey of Object.keys(state.switches)) {
+        if ((0, config_1.isSwitchHeld)(config, refKey)) {
+            keys.add(refKey);
+        }
+    }
     return keys;
 }
-function signalTarget(settings, source, state) {
+function signalTarget(settings, source, state, followsSwitch) {
     const refKey = (0, schema_1.signalRefKey)(settings);
     const row = state.rowsSeen[refKey];
-    const open = settings.switch ? (0, model_1.isSignalSwitchOn)(state, refKey) : row?.active ?? false;
+    const open = followsSwitch ? (0, model_1.isSignalSwitchOn)(state, refKey) : row?.active ?? false;
     const custom = { origin: open && row?.active !== true ? 'switch' : 'signal' };
     if (settings.summary !== undefined && row !== undefined && row.summary !== settings.summary) {
         custom.detail = row.summary;
@@ -60,7 +89,7 @@ function signalTarget(settings, source, state) {
         severity: settings.severity ?? row?.severity ?? 'critical',
         dedupKey: (0, model_1.signalDedupKey)(source, settings),
         summary: settings.summary ?? row?.summary ?? settings.switchName,
-        changedAt: (settings.switch ? state.switches[refKey]?.changedAt : undefined) ?? row?.changedAt ?? 0,
+        changedAt: (followsSwitch ? state.switches[refKey]?.changedAt : undefined) ?? row?.changedAt ?? 0,
         bypassMaintenance: settings.bypassMaintenance,
         held: false,
         details: { component: settings.signal, group: settings.plugin, custom },

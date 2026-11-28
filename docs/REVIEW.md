@@ -24,12 +24,14 @@ This document summarizes how the plugin handles security, reliability, maintaina
 |------|--------|-------|
 | **Reconciler** | ✅ | Desired state and accepted state are both saved. A pure function compares them and picks the next action, so restart, outage and maintenance need no special cases |
 | **Delivery** | ✅ | One request at a time. Accepted state is recorded only after a `2xx`, and it records what was sent |
-| **Retries** | ✅ | Full jitter from 5 seconds to 5 minutes for network and server errors. Equal jitter from 60 seconds to 5 minutes for `429` and `408`, with `Retry-After` honored up to 15 minutes |
-| **Rejections** | ✅ | A `4xx` is not retried. It is remembered by a hash of the state, the key fingerprint, the region and the plugin version, so it is retried after a change or an upgrade, and never in a loop |
+| **Retries** | ✅ | Full jitter from 5 seconds to 5 minutes for network and server errors. Equal jitter from 60 seconds to 5 minutes for `429`, `408` and any `4xx` PagerDuty does not document, with `Retry-After` honored up to 15 minutes |
+| **Rejections** | ✅ | A `400`, `413` or `422` is not retried. It is remembered by a hash of the state, the key fingerprint, the region and the plugin version, so it is retried after a change or an upgrade, and never in a loop |
+| **Flap damping** | ✅ | An alert that sends 5 triggers in 10 minutes holds its next new alert or summary update until the window clears, then sends its current state. Raises and resolves are never held. New pages go before summary updates |
 | **Outage logging** | ✅ | One `warn` at the start, repeated at most hourly, one `info` on recovery with a count of alerts that opened and closed meanwhile |
-| **State file** | ✅ | Atomic replace with `fsync`, owner-only, writes serialized. A corrupt file is moved aside and followed by a resolve sweep. Any other read error disables the platform rather than starting empty |
-| **Config errors** | ✅ | An invalid alert entry is held with its accessories and state. An unusable config disables the platform and keeps every cached accessory |
-| **Signal store** | ✅ | A read error keeps the last rows. A replaced file is detected by inode and reopened. A busy store skips a poll after waiting at most 250 ms |
+| **State file** | ✅ | Atomic replace with `fsync`, owner-only, writes serialized and merged while one is in progress. A corrupt file is moved aside and followed by a resolve sweep. Any other read error disables the platform rather than starting empty |
+| **Single instance** | ✅ | A lock file naming a host and pid, with a heartbeat, keeps a second instance off the state file. It is created atomically, a loser of a takeover race steps back within 30 seconds, and a crashed owner's lock goes stale within 5 minutes. The heartbeat is rewritten every 2 minutes, not every check |
+| **Config errors** | ✅ | An invalid alert entry is held with its accessories and state. A `signals` entry is held only when it is unknown whether the plugin may page; otherwise the signal keeps paging and only its switch is kept. An unusable config disables the platform and keeps every cached accessory |
+| **Signal store** | ✅ | A read error keeps the last rows. A replaced file is detected by inode and reopened. A busy store skips a poll after waiting at most 250 ms. Integers are read as `bigint`, so one oversized value cannot fail every poll. An `updated_at` that is not plausible Unix milliseconds is replaced by the read time |
 | **Maintenance** | ✅ | Holds triggers and raises, never resolves, and turns itself off after at most 7 days (default 4 hours) |
 | **Timers** | ✅ | Resolve and maintenance deadlines are saved as absolute times and fire at startup if they passed while Homebridge was down |
 | **Shutdown** | ✅ | Waits for a state write in progress. State is saved on every change, and the next start delivers anything left |
@@ -38,7 +40,7 @@ This document summarizes how the plugin handles security, reliability, maintaina
 
 | Area | Status | Notes |
 |------|--------|-------|
-| **TypeScript** | ✅ | Strict, with `noUncheckedIndexedAccess`. Tests compile under the same settings |
+| **TypeScript** | ✅ | Strict, with `noUncheckedIndexedAccess`. Tests compile under the same settings, and the JavaScript scripts are type-checked with `checkJs` |
 | **Lint** | ✅ | Type-aware ESLint, including no floating promises. Warnings fail the build |
 | **Test coverage** | ✅ | 90% gate on statements, branches, functions and lines. The reconciler is tested table-driven, the reader against real SQLite including a child-process writer, and the HTTP client against a loopback server |
 | **Code organization** | ✅ | `state/` (model, desired, reconcile, mutations, store), `delivery/`, `signals/`, `devices/`, `diagnostics/`, `utils/` |
@@ -52,7 +54,7 @@ This document summarizes how the plugin handles security, reliability, maintaina
 | **Logging** | ✅ | Every send, rejection, outage, maintenance change and config problem has one documented line. See [README-DETAILED.md](README-DETAILED.md#reading-the-log) |
 | **Delivery sensor** | ✅ | A HomeKit contact sensor that opens when pages are not going out, so the failure reaches a person |
 | **Config schema and validator** | ✅ | `config.schema.json` mirrors the validator's ranges, and a test compares each pair |
-| **Diagnostics** | ✅ | Opt-in heartbeat: open, pending and held counts, store health, and API latency. `healthy` or `degraded` with reasons. Start and stop snapshots carry a redacted config echo. Optional JSON lines |
+| **Diagnostics** | ✅ | Opt-in heartbeat: open, pending, held and damped counts, store health, and API latency. `healthy` or `degraded` with reasons. Start and stop snapshots echo the validated config, redacted. Optional JSON lines |
 | **Dry run** | ✅ | Logs each event that would be sent, and sends nothing |
 | **Smoke script** | ✅ | `scripts/smoke.js` sends one trigger and its resolve through the plugin's own compiled code |
 

@@ -12,8 +12,8 @@
  * and knows which ones are free to change. See docs/EVENTS-API.md.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.DEFAULT_DIAGNOSTICS_INTERVAL_SEC = exports.DEFAULT_SOURCE = exports.MAX_MAINTENANCE_MAX_MINUTES = exports.MIN_MAINTENANCE_MAX_MINUTES = exports.DEFAULT_MAINTENANCE_MAX_MINUTES = exports.MAX_RESOLVE_AFTER_MINUTES = exports.MAX_LOG_FIELD_LENGTH = exports.DEFAULT_DELIVERY_SENSOR_NAME = exports.DEFAULT_MAINTENANCE_NAME = exports.MAX_NAME_LENGTH = exports.MAX_SUMMARY_LENGTH = exports.MAX_LEVELS = exports.MAX_ALERTS = exports.DYNAMIC_SCHEMA_FILE_NAME = exports.DYNAMIC_SCHEMA_VERSION = exports.SEVERITY_FROM_PLUGIN = exports.MAX_SIGNAL_SWITCHES = exports.CONTROL_CHARACTERS = exports.MAX_CATALOG_SCAN_ROWS = exports.MAX_CATALOG_ROWS = exports.MAX_SIGNALS_PER_PLUGIN = exports.MAX_SIGNAL_PLUGINS = exports.MAX_SIGNAL_ROWS = exports.READER_BUSY_TIMEOUT_MS = exports.SIGNAL_STORE_FAULT_AFTER_MS = exports.SIGNAL_POLL_MS = exports.DELIVERY_HEALTH_TICK_MS = exports.OUTAGE_REWARN_MS = exports.MAX_RETRY_AFTER_MS = exports.BACKOFF_MAX_MS = exports.BACKOFF_BASE_MS = exports.RATE_LIMIT_BACKOFF_BASE_MS = exports.DELIVERY_FAULT_AFTER_MS = exports.MAX_RESPONSE_BYTES = exports.REQUEST_TIMEOUT_MS = exports.CONNECT_TIMEOUT_MS = exports.PRIVATE_DIR_MODE = exports.PRIVATE_FILE_MODE = exports.SIGNAL_STORE_FILE_NAME = exports.SIGNAL_INTERFACE_ID = exports.STATE_FILE_NAME = exports.DATA_DIR_NAME = exports.EVENTS_URLS = exports.EVENT_GROUP = exports.EVENT_CLIENT = exports.MANUFACTURER = exports.UNKNOWN_PLUGIN_VERSION = exports.UUID_PREFIX = exports.PLATFORM_NAME = exports.PLUGIN_NAME = void 0;
-exports.MAX_DIAGNOSTICS_INTERVAL_SEC = exports.MIN_DIAGNOSTICS_INTERVAL_SEC = void 0;
+exports.DEFAULT_MAINTENANCE_NAME = exports.MAX_NAME_LENGTH = exports.MAX_SUMMARY_LENGTH = exports.MAX_LEVELS = exports.MAX_ALERTS = exports.DYNAMIC_SCHEMA_FILE_NAME = exports.DYNAMIC_SCHEMA_VERSION = exports.SEVERITY_FROM_PLUGIN = exports.MAX_SIGNAL_SWITCHES = exports.CONTROL_CHARACTERS = exports.MAX_CATALOG_SCAN_ROWS = exports.MAX_CATALOG_ROWS = exports.MAX_SIGNALS_PER_PLUGIN = exports.MAX_SIGNAL_PLUGINS = exports.SIGNAL_TIME_SKEW_MS = exports.MAX_SIGNAL_TIME_AGE_MS = exports.MAX_SIGNAL_ROWS = exports.READER_BUSY_TIMEOUT_MS = exports.SIGNAL_STORE_FAULT_AFTER_MS = exports.SIGNAL_POLL_MS = exports.FLAP_WINDOW_MS = exports.FLAP_MAX_TRIGGERS = exports.DELIVERY_HEALTH_TICK_MS = exports.OUTAGE_REWARN_MS = exports.MAX_RETRY_AFTER_MS = exports.BACKOFF_MAX_MS = exports.BACKOFF_BASE_MS = exports.RATE_LIMIT_BACKOFF_BASE_MS = exports.DELIVERY_FAULT_AFTER_MS = exports.MAX_RESPONSE_BYTES = exports.REQUEST_TIMEOUT_MS = exports.CONNECT_TIMEOUT_MS = exports.PRIVATE_DIR_MODE = exports.PRIVATE_FILE_MODE = exports.LOCK_STALE_MS = exports.LOCK_REFRESH_MS = exports.LOCK_CHECK_MS = exports.LOCK_FILE_NAME = exports.SIGNAL_STORE_FILE_NAME = exports.SIGNAL_INTERFACE_ID = exports.STATE_FILE_NAME = exports.DATA_DIR_NAME = exports.EVENTS_URLS = exports.EVENT_GROUP = exports.EVENT_CLIENT = exports.MANUFACTURER = exports.UNKNOWN_PLUGIN_VERSION = exports.UUID_PREFIX = exports.PLATFORM_NAME = exports.PLUGIN_NAME = void 0;
+exports.MAX_DIAGNOSTICS_INTERVAL_SEC = exports.MIN_DIAGNOSTICS_INTERVAL_SEC = exports.DEFAULT_DIAGNOSTICS_INTERVAL_SEC = exports.DEFAULT_SOURCE = exports.MAX_MAINTENANCE_MAX_MINUTES = exports.MIN_MAINTENANCE_MAX_MINUTES = exports.DEFAULT_MAINTENANCE_MAX_MINUTES = exports.MAX_RESOLVE_AFTER_MINUTES = exports.MAX_LOG_FIELD_LENGTH = exports.DEFAULT_DELIVERY_SENSOR_NAME = void 0;
 exports.readPluginVersion = readPluginVersion;
 /** npm package name. Must match `package.json` `name` for Homebridge to load us. */
 exports.PLUGIN_NAME = 'homebridge-pagerduty';
@@ -63,6 +63,28 @@ exports.STATE_FILE_NAME = 'state.json';
 exports.SIGNAL_INTERFACE_ID = 'signals-2026-10-24';
 /** The published signal store, in {@link SIGNAL_INTERFACE_ID}. */
 exports.SIGNAL_STORE_FILE_NAME = 'signals.sqlite';
+/**
+ * The lock that keeps a second instance off the same state file, in
+ * {@link DATA_DIR_NAME}. See `state/instance-lock.ts`.
+ */
+exports.LOCK_FILE_NAME = 'instance.lock';
+/**
+ * How often the lock's owner reads it to check that it still owns it, and how
+ * often a waiting instance tries again. Policy. A read writes nothing.
+ */
+exports.LOCK_CHECK_MS = 30_000;
+/**
+ * How often the lock's owner rewrites its heartbeat. Policy: every two
+ * minutes rather than every check, to spare SD cards a write every 30 seconds.
+ */
+exports.LOCK_REFRESH_MS = 120_000;
+/**
+ * A lock not refreshed for this long is stale and may be taken. Policy: more
+ * than two missed refreshes, so a busy event loop never loses it. A crashed
+ * owner whose pid was reused, or an owner on another host, holds up the next
+ * start for five minutes at most.
+ */
+exports.LOCK_STALE_MS = 300_000;
 /** Owner-only: alert names and times are nobody else's business. */
 exports.PRIVATE_FILE_MODE = 0o600;
 /** Owner-only, so SQLite's side files are private from the moment they exist. */
@@ -98,6 +120,18 @@ exports.MAX_RETRY_AFTER_MS = 900_000;
 exports.OUTAGE_REWARN_MS = 60 * 60 * 1_000;
 /** How often the delivery sensor is re-evaluated while anything is pending. */
 exports.DELIVERY_HEALTH_TICK_MS = 5_000;
+/**
+ * Flap damping. Policy. An alert that has sent {@link FLAP_MAX_TRIGGERS}
+ * triggers within {@link FLAP_WINDOW_MS} sends no new alert or summary update
+ * until the oldest of them is that old. Then its current state goes out.
+ *
+ * One flapping condition must not push the shared sender into PagerDuty's rate
+ * limit, because that backoff delays every other page. Five triggers in ten
+ * minutes has already told on-call that something is wrong. Severity raises
+ * and resolves are never held: neither can flap, and each says something new.
+ */
+exports.FLAP_MAX_TRIGGERS = 5;
+exports.FLAP_WINDOW_MS = 10 * 60 * 1_000;
 // --- Signal store ------------------------------------------------------------
 /** Poll interval: one `stat` and one `PRAGMA data_version`. Rows are read only on change. */
 exports.SIGNAL_POLL_MS = 2_000;
@@ -115,6 +149,21 @@ exports.READER_BUSY_TIMEOUT_MS = 250;
  * for one row more, so a read of exactly this many is known to be complete.
  */
 exports.MAX_SIGNAL_ROWS = 1_000;
+/**
+ * Oldest `updated_at` taken as the time a signal changed. Policy.
+ *
+ * A writer that stores seconds rather than milliseconds writes a time in
+ * January 1970. Taken at face value, that time is older than any switch a
+ * person has flipped, so the row could never set the switch again and the
+ * signal would stop paging. Anything older than this is read as "now".
+ */
+exports.MAX_SIGNAL_TIME_AGE_MS = 365 * 24 * 60 * 60 * 1_000;
+/**
+ * How far ahead of the clock an `updated_at` may be before the writer is
+ * named in the log. Policy. Any future time is still read as "now"; this only
+ * keeps ordinary clock jitter out of the log.
+ */
+exports.SIGNAL_TIME_SKEW_MS = 60_000;
 /** Plugins shown under Plugin Signals and accepted in `signals`. */
 exports.MAX_SIGNAL_PLUGINS = 20;
 /** Signals per plugin shown under Plugin Signals and accepted in `signals`. */

@@ -40,7 +40,14 @@ export declare function signalRefKey(ref: SignalRef): string;
 export declare function pluginConfigKey(plugin: string): string;
 /** The package name for a `signals` key, or undefined when it is not one. */
 export declare function pluginFromConfigKey(key: string): string | undefined;
-/** `cloud-offline` becomes `Cloud Offline`. Used until the user names the switch. */
+/**
+ * `cloud-offline` becomes `Cloud Offline`. Used until the user names the switch.
+ *
+ * Always a valid HomeKit name: the words are letters and digits joined by
+ * spaces. A signal name with no letters or digits, such as `-`, gets
+ * `Signal`, because HomeKit refuses a name that does not start and end with
+ * one.
+ */
 export declare function defaultSignalSwitchName(signal: string): string;
 /**
  * Validate one row as read from SQLite.

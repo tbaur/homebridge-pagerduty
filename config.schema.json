@@ -77,10 +77,11 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 64,
+              "pattern": "^[A-Za-z0-9\\u00AA-\\uFFFF][A-Za-z0-9\\u00AA-\\uFFFF '&!._:;()/,-]*$",
               "examples": [
                 "Leak"
               ],
-              "description": "Each severity below adds a HomeKit switch named with this prefix and the severity, such as Leak Critical. It also labels this alert in the Homebridge log. Safe to rename."
+              "description": "Each severity below adds a HomeKit switch named with this prefix and the severity, such as Leak Critical. Start it with a letter or digit, and use only letters, digits, spaces and common punctuation. It also labels this alert in the Homebridge log. Safe to rename."
             },
             "summary": {
               "title": "PagerDuty Message",
@@ -149,7 +150,8 @@
             "type": "string",
             "default": "PagerDuty Maintenance",
             "maxLength": 64,
-            "description": "The name that HomeKit shows. You can rename it at any time, and it keeps its room and automations."
+            "pattern": "^[A-Za-z0-9\\u00AA-\\uFFFF](?:[A-Za-z0-9\\u00AA-\\uFFFF '&!._:;()/,-]*[A-Za-z0-9\\u00AA-\\uFFFF])?$",
+            "description": "The name that HomeKit shows. Start and end it with a letter or digit. You can rename it at any time, and it keeps its room and automations."
           },
           "maxMinutes": {
             "title": "Turn Off After (minutes)",
@@ -174,14 +176,15 @@
             "title": "Delivery Fault Sensor",
             "type": "boolean",
             "default": true,
-            "description": "Adds a contact sensor to HomeKit. It opens when an alert could not be delivered for two minutes, so HomeKit can tell you that nobody may have been paged."
+            "description": "Adds a contact sensor to HomeKit that opens when a page is not going out, so HomeKit can tell you that nobody may have been paged. It opens at once when PagerDuty rejects an event, when an alert could not be delivered for two minutes, and when the signal store has been unreadable for five minutes."
           },
           "deliveryFaultSensorName": {
             "title": "Sensor Name",
             "type": "string",
             "default": "PagerDuty Delivery",
             "maxLength": 64,
-            "description": "The name that HomeKit shows. You can rename it at any time, and it keeps its room and automations."
+            "pattern": "^[A-Za-z0-9\\u00AA-\\uFFFF](?:[A-Za-z0-9\\u00AA-\\uFFFF '&!._:;()/,-]*[A-Za-z0-9\\u00AA-\\uFFFF])?$",
+            "description": "The name that HomeKit shows. Start and end it with a letter or digit. You can rename it at any time, and it keeps its room and automations."
           },
           "dryRun": {
             "title": "Dry Run",

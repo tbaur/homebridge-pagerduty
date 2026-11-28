@@ -30,7 +30,7 @@ import {
   PRIVATE_FILE_MODE,
   SEVERITY_FROM_PLUGIN,
 } from './settings'
-import { SEVERITIES, type CatalogEntry, type PluginLogger, type ResolvedSignalPlugin, type Severity } from './types'
+import { SEVERITIES, type CatalogEntry, type HeldSignals, type PluginLogger, type ResolvedSignalPlugin, type Severity } from './types'
 import { writeJsonAtomic } from './utils/atomic-file'
 import { describeError } from './utils/errors'
 
@@ -49,7 +49,21 @@ export interface DynamicSchemaInput {
   baseSchema: JsonObject
   catalog: readonly CatalogEntry[]
   signalPlugins: readonly ResolvedSignalPlugin[]
+  /**
+   * Entries that could not be read. Each keeps its section, so saving the
+   * screen cannot drop a held entry and turn the hold into a removal.
+   */
+  held?: HeldSignals
 }
+
+/**
+ * The settings screen's check for a HomeKit name. A hint only: the validator
+ * cleans whatever is saved. Written without `\p{...}`, because a form library
+ * may compile it without the `u` flag, so `\u00AA-\uFFFF` stands in for
+ * letters outside ASCII. Matches `pattern` on the names in `config.schema.json`,
+ * which a test checks.
+ */
+export const HOMEKIT_NAME_HINT = "^[A-Za-z0-9\\u00AA-\\uFFFF](?:[A-Za-z0-9\\u00AA-\\uFFFF '&!._:;()/,-]*[A-Za-z0-9\\u00AA-\\uFFFF])?$"
 
 /** Highest first, matching the severity menu on a HomeKit alert. */
 const SEVERITY_CHOICES: { value: Severity; name: string }[] = [...SEVERITIES].reverse().map((severity) => ({
@@ -93,7 +107,7 @@ interface PluginEntry {
 export function buildDynamicSchema(input: DynamicSchemaInput): JsonObject {
   const schema = structuredClone(input.baseSchema)
   delete schema.dynamicSchemaVersion
-  const plugins = collectPlugins(input.catalog, input.signalPlugins)
+  const plugins = collectPlugins(input.catalog, input.signalPlugins, input.held)
   const properties = (schema.schema as { properties: JsonObject }).properties
   properties.signals = {
     title: PLUGIN_SIGNALS_TITLE,
@@ -111,10 +125,24 @@ export function buildDynamicSchema(input: DynamicSchemaInput): JsonObject {
  * Plugins in config come first, so the cap never hides settings the user has
  * saved. Then plugins that write signals, in name order.
  */
-function collectPlugins(catalog: readonly CatalogEntry[], configured: readonly ResolvedSignalPlugin[]): PluginEntry[] {
+function collectPlugins(
+  catalog: readonly CatalogEntry[],
+  configured: readonly ResolvedSignalPlugin[],
+  held: HeldSignals | undefined,
+): PluginEntry[] {
   const byPlugin = new Map<string, Map<string, SignalDraft>>()
   for (const entry of configured) {
     byPlugin.set(entry.plugin, new Map(entry.signals.map((signal) => [signal.signal, { override: signal.severity }])))
+  }
+  for (const plugin of held?.plugins ?? []) {
+    byPlugin.set(plugin, byPlugin.get(plugin) ?? new Map())
+  }
+  for (const refKey of held?.switches.signals ?? []) {
+    const slash = refKey.lastIndexOf('/')
+    const signals = byPlugin.get(refKey.slice(0, slash))
+    if (signals !== undefined && !signals.has(refKey.slice(slash + 1))) {
+      signals.set(refKey.slice(slash + 1), {})
+    }
   }
   for (const entry of [...catalog].sort(compareEntries)) {
     const signals = signalsFor(byPlugin, entry.plugin)
@@ -226,8 +254,9 @@ function signalSchema(signal: SignalForm): JsonObject {
         title: 'Switch Name',
         type: 'string',
         maxLength: MAX_NAME_LENGTH,
+        pattern: HOMEKIT_NAME_HINT,
         default: defaultSignalSwitchName(signal.signal),
-        description: 'The name that HomeKit shows. You can rename it at any time, and it keeps its room and automations.',
+        description: 'The name that HomeKit shows. Start and end it with a letter or digit. You can rename it at any time, and it keeps its room and automations.',
       },
     },
   }

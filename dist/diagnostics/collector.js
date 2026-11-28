@@ -8,10 +8,13 @@
  * @fileoverview Opt-in diagnostics collector.
  *
  * It reads only in-memory state through `readGauges`; it never touches the
- * network and never sees the routing key.
+ * network. The config it echoes is the validated one, so the echo shows what
+ * is running rather than what was typed, and the routing key appears only as
+ * present.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.DiagnosticsCollector = void 0;
+const config_1 = require("../signals/config");
 /** Maximum number of recent request latencies retained for percentile math. */
 const LATENCY_WINDOW = 200;
 /** Accumulates diagnostics counters and renders heartbeat and snapshot reports. */
@@ -100,24 +103,28 @@ class DiagnosticsCollector {
     }
 }
 exports.DiagnosticsCollector = DiagnosticsCollector;
-/** The routing key and every alert name and summary stay out of the echo. */
-function redactConfig(config) {
-    const options = config.options;
-    return {
-        routingKey: typeof config.routingKey === 'string' && config.routingKey.length > 0,
-        region: config.region ?? 'us',
-        alerts: Array.isArray(config.alerts) ? config.alerts.length : 0,
-        maintenanceSwitch: config.maintenance?.switch === true,
-        signalPluginsAllowed: countAllowedPlugins(config.signals),
-        deliveryFaultSensor: options?.deliveryFaultSensor !== false,
-        dryRun: options?.dryRun === true,
-        diagnosticsInterval: options?.diagnosticsInterval ?? 0,
-        structuredLogs: options?.structuredLogs === true,
-    };
+function isAnythingHeld(config) {
+    const { all, plugins, switches } = config.heldSignals;
+    return all || plugins.length > 0 || switches.plugins.length > 0 || switches.signals.length > 0;
 }
-function countAllowedPlugins(signals) {
-    if (typeof signals !== 'object' || signals === null) {
-        return 0;
-    }
-    return Object.values(signals).filter((entry) => entry?.allow === true).length;
+/**
+ * The settings in effect, with the routing key and every alert name and
+ * summary left out. Values are the validated ones: a `diagnosticsInterval` of
+ * 5 echoes the 30 that runs.
+ */
+function redactConfig(config) {
+    return {
+        routingKey: config.routingKey.length > 0,
+        region: config.region,
+        source: config.source,
+        alerts: config.alerts.length,
+        heldAlerts: config.heldAlertIds.length,
+        maintenanceSwitch: config.maintenance.switch,
+        signalPluginsAllowed: (0, config_1.allowedPlugins)(config).length,
+        signalsHeld: isAnythingHeld(config),
+        deliveryFaultSensor: config.options.deliveryFaultSensor,
+        dryRun: config.options.dryRun,
+        diagnosticsInterval: config.options.diagnosticsInterval,
+        structuredLogs: config.options.structuredLogs,
+    };
 }

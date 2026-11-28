@@ -82,6 +82,9 @@ jobs:
       - name: Run linter
         run: npm run lint
 
+      - name: Type-check src, tests and scripts
+        run: npm run typecheck
+
       - name: Run tests
         run: npm test
         env:

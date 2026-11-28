@@ -17,7 +17,7 @@ function action(key: string): ResolveAction {
 }
 
 function plan(overrides: Partial<Plan> = {}): Plan {
-  return { sendable: [], heldByMaintenance: [], rejected: [], ...overrides }
+  return { sendable: [], heldByMaintenance: [], damped: [], rejected: [], ...overrides }
 }
 
 describe('DeliveryHealth', () => {
@@ -26,8 +26,8 @@ describe('DeliveryHealth', () => {
     const gap = plan({ sendable: [action('a')] })
     health.observe(gap, 0)
 
-    expect(health.isFault({ plan: gap, now: 119_999, storeUnreadableSince: null })).toBe(false)
-    expect(health.isFault({ plan: gap, now: 120_000, storeUnreadableSince: null })).toBe(true)
+    expect(health.causes({ plan: gap, now: 119_999, storeUnreadableSince: null })).toEqual([])
+    expect(health.causes({ plan: gap, now: 120_000, storeUnreadableSince: null })).not.toEqual([])
   })
 
   it('times each gap from when it first appeared, and forgets closed ones', () => {
@@ -37,8 +37,8 @@ describe('DeliveryHealth', () => {
     health.observe(plan({ sendable: [action('b')] }), 110_000)
 
     const current = plan({ sendable: [action('b')] })
-    expect(health.isFault({ plan: current, now: 200_000, storeUnreadableSince: null })).toBe(false)
-    expect(health.isFault({ plan: current, now: 220_000, storeUnreadableSince: null })).toBe(true)
+    expect(health.causes({ plan: current, now: 200_000, storeUnreadableSince: null })).toEqual([])
+    expect(health.causes({ plan: current, now: 220_000, storeUnreadableSince: null })).not.toEqual([])
 
     health.observe(plan(), 230_000)
   })
@@ -48,14 +48,14 @@ describe('DeliveryHealth', () => {
     const held = plan({ heldByMaintenance: ['a'] })
     health.observe(held, 0)
 
-    expect(health.isFault({ plan: held, now: 10_000_000, storeUnreadableSince: null })).toBe(false)
+    expect(health.causes({ plan: held, now: 10_000_000, storeUnreadableSince: null })).toEqual([])
   })
 
   it('opens at once for an outstanding rejection', () => {
     const health = new DeliveryHealth()
     const rejected = plan({ rejected: ['a'] })
 
-    expect(health.isFault({ plan: rejected, now: 0, storeUnreadableSince: null })).toBe(true)
+    expect(health.causes({ plan: rejected, now: 0, storeUnreadableSince: null })).not.toEqual([])
     expect(health.causes({ plan: rejected, now: 0, storeUnreadableSince: null })).toEqual(['rejected'])
   })
 
@@ -70,7 +70,7 @@ describe('DeliveryHealth', () => {
   it('opens once the signal store has been unreadable for five minutes', () => {
     const health = new DeliveryHealth()
 
-    expect(health.isFault({ plan: plan(), now: 299_999, storeUnreadableSince: 0 })).toBe(false)
-    expect(health.isFault({ plan: plan(), now: 300_000, storeUnreadableSince: 0 })).toBe(true)
+    expect(health.causes({ plan: plan(), now: 299_999, storeUnreadableSince: 0 })).toEqual([])
+    expect(health.causes({ plan: plan(), now: 300_000, storeUnreadableSince: 0 })).not.toEqual([])
   })
 })

@@ -160,7 +160,7 @@ describe('applyRows', () => {
 
     const result = applyRows(state, { rows: [row()], complete: true, allowed: ALLOWED, switches: NO_SWITCHES, now: 1_000 })
 
-    expect(result).toEqual({ changed: ['homebridge-example/door'], dirty: true })
+    expect(result).toEqual({ changed: ['homebridge-example/door'], dirty: true, timeOutOfRange: [] })
     expect(state.rowsSeen['homebridge-example/door']).toEqual({ active: true, severity: 'warning', summary: 'Door open', changedAt: 100 })
   })
 
@@ -168,16 +168,54 @@ describe('applyRows', () => {
     const state = emptyState()
 
     expect(applyRows(state, { rows: [row({ plugin: 'homebridge-other' })], complete: true, allowed: ALLOWED, switches: NO_SWITCHES, now: 1_000 }))
-      .toEqual({ changed: [], dirty: false })
+      .toEqual({ changed: [], dirty: false, timeOutOfRange: [] })
     expect(state.rowsSeen).toEqual({})
   })
 
   it('uses the clock instead of an updated_at from the future', () => {
     const state = emptyState()
 
-    applyRows(state, { rows: [row({ updatedAt: 5_000 })], complete: true, allowed: ALLOWED, switches: NO_SWITCHES, now: 1_000 })
+    const result = applyRows(state, { rows: [row({ updatedAt: 5_000 })], complete: true, allowed: ALLOWED, switches: NO_SWITCHES, now: 1_000 })
 
     expect(state.rowsSeen['homebridge-example/door']!.changedAt).toBe(1_000)
+    expect(result.timeOutOfRange).toEqual([])
+  })
+
+  it('reports an updated_at far in the future, such as nanoseconds, and uses the clock', () => {
+    const state = emptyState()
+    const now = 1_800_000_000_000
+
+    const result = applyRows(state, { rows: [row({ updatedAt: now * 1e6 })], complete: true, allowed: ALLOWED, switches: NO_SWITCHES, now })
+
+    expect(state.rowsSeen['homebridge-example/door']!.changedAt).toBe(now)
+    expect(result.timeOutOfRange).toEqual(['homebridge-example/door'])
+  })
+
+  it('uses the clock instead of an updated_at in seconds, and reports it', () => {
+    const state = emptyState()
+    const now = 1_800_000_000_000
+
+    const result = applyRows(state, { rows: [row({ updatedAt: now / 1_000 })], complete: true, allowed: ALLOWED, switches: NO_SWITCHES, now })
+
+    expect(state.rowsSeen['homebridge-example/door']!.changedAt).toBe(now)
+    expect(result.timeOutOfRange).toEqual(['homebridge-example/door'])
+  })
+
+  it('lets a writer that stores seconds still set a switch a person flipped earlier', () => {
+    const switches = new Set(['homebridge-example/door'])
+    const state = emptyState()
+    let now = 1_800_000_000_000
+    const seconds = (active: boolean): SignalRow => row({ active, updatedAt: Math.floor(now / 1_000) })
+    applyRows(state, { rows: [seconds(false)], complete: true, allowed: ALLOWED, switches, now })
+    now += 60_000
+    applySignalSwitchWrite(state, 'homebridge-example/door', { on: true, at: now })
+    now += 60_000
+    applySignalSwitchWrite(state, 'homebridge-example/door', { on: false, at: now })
+    now += 3_600_000
+
+    applyRows(state, { rows: [seconds(true)], complete: true, allowed: ALLOWED, switches, now })
+
+    expect(isSignalSwitchOn(state, 'homebridge-example/door')).toBe(true)
   })
 
   it('treats a summary-only change as dirty but not as a change', () => {
@@ -186,7 +224,7 @@ describe('applyRows', () => {
 
     const result = applyRows(state, { rows: [row({ summary: 'Still open', updatedAt: 200 })], complete: true, allowed: ALLOWED, switches: NO_SWITCHES, now: 2_000 })
 
-    expect(result).toEqual({ changed: [], dirty: true })
+    expect(result).toEqual({ changed: [], dirty: true, timeOutOfRange: [] })
     expect(state.rowsSeen['homebridge-example/door']!.summary).toBe('Still open')
   })
 
@@ -195,7 +233,7 @@ describe('applyRows', () => {
     applyRows(state, { rows: [row()], complete: true, allowed: ALLOWED, switches: NO_SWITCHES, now: 1_000 })
 
     expect(applyRows(state, { rows: [row({ updatedAt: 900 })], complete: true, allowed: ALLOWED, switches: NO_SWITCHES, now: 2_000 }))
-      .toEqual({ changed: [], dirty: false })
+      .toEqual({ changed: [], dirty: false, timeOutOfRange: [] })
   })
 
   it('clears a row that has gone, but only after a complete read', () => {
@@ -273,12 +311,22 @@ describe('pruneSignals', () => {
     state.rowsSeen['homebridge-example/door'] = { active: true, severity: 'info', summary: 'x', changedAt: 1 }
     state.switches['homebridge-example/door'] = { on: true, changedAt: 1 }
     state.switches['homebridge-example/window'] = { on: true, changedAt: 1 }
-    const keep = { allowed: ['homebridge-example'], switches: new Set(['homebridge-example/door']) }
+    const keep = { allowed: ['homebridge-example'], switches: new Set(['homebridge-example/door']), held: () => false }
 
     expect(pruneSignals(state, keep)).toBe(true)
     expect(Object.keys(state.rowsSeen)).toEqual(['homebridge-example/door'])
     expect(Object.keys(state.switches)).toEqual(['homebridge-example/door'])
     expect(pruneSignals(state, keep)).toBe(false)
+  })
+
+  it('keeps the row and switch of a held signal, whose settings could not be read', () => {
+    const state = emptyState()
+    state.rowsSeen['homebridge-held/door'] = { active: true, severity: 'info', summary: 'x', changedAt: 1 }
+    state.switches['homebridge-held/door'] = { on: true, changedAt: 1 }
+
+    expect(pruneSignals(state, { allowed: [], switches: new Set(), held: (key) => key.startsWith('homebridge-held/') })).toBe(false)
+    expect(Object.keys(state.rowsSeen)).toEqual(['homebridge-held/door'])
+    expect(Object.keys(state.switches)).toEqual(['homebridge-held/door'])
   })
 })
 

@@ -12,6 +12,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { HOMEKIT_NAME_PATTERN } from '../../../src/utils/validators'
 import {
   defaultSignalSwitchName,
   isAllowableSource,
@@ -95,8 +96,9 @@ describe('config keys', () => {
 })
 
 describe('defaultSignalSwitchName', () => {
-  it.each([['cloud-offline', 'Cloud Offline'], ['auth_failed', 'Auth Failed'], ['a.b', 'A B'], ['x', 'X'], ['---', '---']])('names %p %p', (signal, name) => {
+  it.each([['cloud-offline', 'Cloud Offline'], ['auth_failed', 'Auth Failed'], ['a.b', 'A B'], ['x', 'X'], ['---', 'Signal'], ['.', 'Signal']])('names %p %p', (signal, name) => {
     expect(defaultSignalSwitchName(signal)).toBe(name)
+    expect(HOMEKIT_NAME_PATTERN.test(defaultSignalSwitchName(signal))).toBe(true)
   })
 })
 

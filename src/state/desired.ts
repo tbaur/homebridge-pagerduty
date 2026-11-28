@@ -11,7 +11,7 @@
  * and a signal follows its switch when it has one and its row when it does not.
  */
 
-import { allowedPlugins, signalSettings, signalSwitches } from '../signals/config'
+import { allowedPlugins, isSignalHeld, isSwitchHeld, signalSettings, signalSwitches } from '../signals/config'
 import { parseSignalRef, signalRefKey } from '../signals/schema'
 import { EVENT_GROUP } from '../settings'
 import type { ResolvedAlert, ResolvedConfig, ResolvedSignal } from '../types'
@@ -24,6 +24,7 @@ import {
   levelKey,
   maxSeverity,
   signalDedupKey,
+  SIGNAL_TARGET_PREFIX,
   signalTargetKey,
 } from './model'
 
@@ -41,13 +42,39 @@ export function computeDesired(
   }
   for (const refKey of signalRefKeys(config, state)) {
     const ref = parseSignalRef(refKey)
-    const settings = ref === undefined ? undefined : signalSettings(config, ref)
+    const settings = ref === undefined || isSignalHeld(config, refKey) ? undefined : signalSettings(config, ref)
     if (settings?.enabled === true) {
-      const target = signalTarget(settings, config.source, state)
+      const target = signalTarget(settings, config.source, state, hasSwitch(config, state, settings))
       desired.set(target.key, target)
     }
   }
+  for (const refKey of heldSignalRefKeys(config, state)) {
+    const key = `${SIGNAL_TARGET_PREFIX}${refKey}`
+    desired.set(key, heldTarget(key, refKey))
+  }
   return desired
+}
+
+/**
+ * Every signal that state knows about and whose settings are held. Each gets a
+ * held target, so nothing is sent for it, in either direction.
+ */
+function heldSignalRefKeys(config: ResolvedConfig, state: PersistedState): Set<string> {
+  const delivered = Object.keys(state.delivered)
+    .filter((key) => key.startsWith(SIGNAL_TARGET_PREFIX))
+    .map((key) => key.slice(SIGNAL_TARGET_PREFIX.length))
+  const known = [...Object.keys(state.rowsSeen), ...Object.keys(state.switches), ...delivered]
+  return new Set(known.filter((refKey) => isSignalHeld(config, refKey)))
+}
+
+/**
+ * Whether a signal follows a switch. A held switch is unreadable in config,
+ * so saved switch state decides: it exists only for a signal that had a
+ * switch at the last start.
+ */
+function hasSwitch(config: ResolvedConfig, state: PersistedState, settings: ResolvedSignal): boolean {
+  const refKey = signalRefKey(settings)
+  return settings.switch || (isSwitchHeld(config, refKey) && state.switches[refKey] !== undefined)
 }
 
 /** Signals with a row from an allowed plugin, plus signals with a switch but no row yet. */
@@ -57,13 +84,18 @@ function signalRefKeys(config: ResolvedConfig, state: PersistedState): Set<strin
   for (const signal of signalSwitches(config)) {
     keys.add(signalRefKey(signal))
   }
+  for (const refKey of Object.keys(state.switches)) {
+    if (isSwitchHeld(config, refKey)) {
+      keys.add(refKey)
+    }
+  }
   return keys
 }
 
-function signalTarget(settings: ResolvedSignal, source: string, state: PersistedState): DesiredTarget {
+function signalTarget(settings: ResolvedSignal, source: string, state: PersistedState, followsSwitch: boolean): DesiredTarget {
   const refKey = signalRefKey(settings)
   const row = state.rowsSeen[refKey]
-  const open = settings.switch ? isSignalSwitchOn(state, refKey) : row?.active ?? false
+  const open = followsSwitch ? isSignalSwitchOn(state, refKey) : row?.active ?? false
   const custom: Record<string, string> = { origin: open && row?.active !== true ? 'switch' : 'signal' }
   if (settings.summary !== undefined && row !== undefined && row.summary !== settings.summary) {
     custom.detail = row.summary
@@ -75,7 +107,7 @@ function signalTarget(settings: ResolvedSignal, source: string, state: Persisted
     severity: settings.severity ?? row?.severity ?? 'critical',
     dedupKey: signalDedupKey(source, settings),
     summary: settings.summary ?? row?.summary ?? settings.switchName,
-    changedAt: (settings.switch ? state.switches[refKey]?.changedAt : undefined) ?? row?.changedAt ?? 0,
+    changedAt: (followsSwitch ? state.switches[refKey]?.changedAt : undefined) ?? row?.changedAt ?? 0,
     bypassMaintenance: settings.bypassMaintenance,
     held: false,
     details: { component: settings.signal, group: settings.plugin, custom },

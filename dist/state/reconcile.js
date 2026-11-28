@@ -22,6 +22,14 @@
  *   PagerDuty never lowers an alert, and the plugin does not pretend it can.
  * - A held (invalid) config entry: nothing, in either direction.
  * - An action whose hash matches an outstanding rejection: not resent.
+ * - A new alert or a summary update for a target that is flapping (see
+ *   `damped`): held until the flapping stops counting. A severity raise is
+ *   not held, because it cannot flap (lowering sends nothing) and it is the
+ *   page that tells on-call it got worse. Resolves are never held.
+ *
+ * Send order: resolves, then new alerts and severity raises, then summary
+ * updates, each group by key. A summary update tells on-call nothing new, so
+ * it never waits in front of a page.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.actionHash = actionHash;
@@ -50,8 +58,9 @@ function actionHash(action, context) {
 function reconcile(input) {
     const keys = [...new Set([...input.desired.keys(), ...Object.keys(input.delivered)])].sort();
     const resolves = [];
-    const triggers = [];
-    const plan = { sendable: [], heldByMaintenance: [], rejected: [] };
+    const pages = [];
+    const updates = [];
+    const plan = { sendable: [], heldByMaintenance: [], damped: [], rejected: [] };
     for (const key of keys) {
         const target = input.desired.get(key);
         const action = gapFor(key, target, input);
@@ -61,15 +70,30 @@ function reconcile(input) {
         if (input.rejected[key]?.desiredHash === action.hash) {
             plan.rejected.push(key);
         }
-        else if (action.kind === 'trigger' && input.maintenanceOn && target?.bypassMaintenance !== true) {
+        else if (action.kind === 'resolve') {
+            resolves.push(action);
+        }
+        else if (input.maintenanceOn && target?.bypassMaintenance !== true) {
             plan.heldByMaintenance.push(key);
         }
+        else if (input.damped.has(key) && !isRaise(action, input.delivered[key])) {
+            plan.damped.push(key);
+        }
         else {
-            (action.kind === 'resolve' ? resolves : triggers).push(action);
+            (isSummaryUpdate(action, input.delivered[key]) ? updates : pages).push(action);
         }
     }
-    plan.sendable = [...resolves, ...triggers];
+    plan.sendable = [...resolves, ...pages, ...updates];
     return plan;
+}
+/** A trigger that raises the severity of an alert already open under the same key. */
+function isRaise(action, delivered) {
+    return delivered !== undefined && delivered.dedupKey === action.dedupKey
+        && (0, types_1.severityRank)(action.severity) > (0, types_1.severityRank)(delivered.severity);
+}
+/** A trigger that only changes the title of an alert already open at that severity. */
+function isSummaryUpdate(action, delivered) {
+    return delivered !== undefined && delivered.dedupKey === action.dedupKey && delivered.severity === action.severity;
 }
 function gapFor(key, target, input) {
     if (target?.held === true) {

@@ -36,6 +36,13 @@ export declare const ROUTING_KEY_PATTERN: RegExp;
 export declare const SOURCE_PATTERN: RegExp;
 export declare const ALERT_ID_PATTERN: RegExp;
 /**
+ * HomeKit's naming rule, as HAP-NodeJS checks it: a letter or digit at each
+ * end, and only letters, digits, spaces and common punctuation between. A name
+ * outside it draws a HAP warning and can stop the Home app from adding the
+ * accessory.
+ */
+export declare const HOMEKIT_NAME_PATTERN: RegExp;
+/**
  * Validate a platform configuration block.
  *
  * Never throws: the platform needs the errors and warnings in order to report
@@ -43,7 +50,20 @@ export declare const ALERT_ID_PATTERN: RegExp;
  * than an exception during Homebridge startup.
  */
 export declare function validateConfig(raw: unknown): ConfigValidationResult;
-/** `Leak Critical`, within HomeKit's budget. */
+/**
+ * A name HomeKit accepts, made from `value`: disallowed characters become
+ * spaces, and each end is trimmed back to a letter or digit. A name that is
+ * already valid comes back unchanged. Empty when nothing usable is left.
+ */
+export declare function homeKitName(value: string): string;
+/**
+ * `Leak Critical`, within HomeKit's budget.
+ *
+ * A long prefix is cut short with no ellipsis, because HomeKit does not accept
+ * `\u2026` in a name. The cut falls between characters, never inside one that
+ * takes two UTF-16 units, which would leave half a character that HomeKit
+ * rejects. The severity ends the name, so the cut needs no other tidying.
+ */
 export declare function levelSwitchName(prefix: string, severity: Severity): string;
 /**
  * Resolve the diagnostics heartbeat interval.

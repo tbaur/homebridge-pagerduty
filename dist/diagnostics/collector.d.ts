@@ -7,9 +7,11 @@
  * @fileoverview Opt-in diagnostics collector.
  *
  * It reads only in-memory state through `readGauges`; it never touches the
- * network and never sees the routing key.
+ * network. The config it echoes is the validated one, so the echo shows what
+ * is running rather than what was typed, and the routing key appears only as
+ * present.
  */
-import type { DeliveryGauges, DiagnosticsSnapshot, PagerDutyPlatformConfig } from '../types';
+import type { DeliveryGauges, DiagnosticsSnapshot, ResolvedConfig } from '../types';
 /** Health classification result. */
 export interface HealthRollup {
     health: 'healthy' | 'degraded';
@@ -17,7 +19,7 @@ export interface HealthRollup {
 }
 interface CollectorOptions {
     pluginVersion: string;
-    config: PagerDutyPlatformConfig;
+    config: ResolvedConfig;
     now?: () => number;
 }
 /** Accumulates diagnostics counters and renders heartbeat and snapshot reports. */

@@ -10,13 +10,7 @@
  * brings every installation back in one synchronised burst.
  */
 
-import {
-  backoffDelayMs,
-  interruptibleSleep,
-  raceTimeout,
-  sleep,
-  TIMED_OUT,
-} from '../../../src/utils/timing'
+import { backoffDelayMs, interruptibleSleep } from '../../../src/utils/timing'
 
 const BACKOFF = { baseMs: 2_000, maxMs: 300_000 }
 
@@ -26,29 +20,6 @@ beforeEach(() => {
 
 afterEach(() => {
   jest.useRealTimers()
-})
-
-describe('sleep', () => {
-  it('waits the whole delay out', async () => {
-    const elapsed = jest.fn()
-    const waiting = sleep(5_000).then(elapsed)
-
-    jest.advanceTimersByTime(4_999)
-    await Promise.resolve()
-    expect(elapsed).not.toHaveBeenCalled()
-
-    jest.advanceTimersByTime(1)
-    await waiting
-    expect(elapsed).toHaveBeenCalled()
-  })
-
-  it('treats a negative delay as no delay rather than never resolving', async () => {
-    const waiting = sleep(-1_000)
-
-    jest.advanceTimersByTime(1)
-
-    await expect(waiting).resolves.toBeUndefined()
-  })
 })
 
 describe('interruptibleSleep', () => {
@@ -106,43 +77,6 @@ describe('interruptibleSleep', () => {
     waiting.interrupt()
 
     await expect(waiting.promise).resolves.toBeUndefined()
-  })
-})
-
-describe('raceTimeout', () => {
-  it('reports a missed deadline as a value rather than as a thrown error', async () => {
-    // A status frame that never arrives is an ordinary outcome here, not an
-    // exception, and the caller handles it in the same branch as an answer.
-    const neverAnswers = new Promise<string>(() => {})
-    const race = raceTimeout(neverAnswers, 20_000)
-
-    jest.advanceTimersByTime(20_000)
-
-    await expect(race).resolves.toBe(TIMED_OUT)
-  })
-
-  it('hands back the work when the work is first', async () => {
-    await expect(raceTimeout(Promise.resolve('channelstatus'), 20_000))
-      .resolves.toBe('channelstatus')
-  })
-
-  it('clears the deadline as soon as the work answers', async () => {
-    // Otherwise a fast round trip leaves a twenty-second timer holding the
-    // process open behind it.
-    await raceTimeout(Promise.resolve('channelstatus'), 20_000)
-
-    expect(jest.getTimerCount()).toBe(0)
-  })
-
-  it('lets a failure in the work reach the caller unchanged', async () => {
-    await expect(raceTimeout(Promise.reject(new Error('socket closed')), 20_000))
-      .rejects.toThrow('socket closed')
-
-    expect(jest.getTimerCount()).toBe(0)
-  })
-
-  it('distinguishes a timeout from work that legitimately answered undefined', async () => {
-    await expect(raceTimeout(Promise.resolve(undefined), 20_000)).resolves.toBeUndefined()
   })
 })
 
