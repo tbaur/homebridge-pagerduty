@@ -166,27 +166,39 @@ describe('switches', () => {
     expect(h.log.lines('warn')).toHaveLength(1)
   })
 
-  it('holds a damped alert\'s raise but sends its resolve at once', async () => {
+  it('sends a damped alert\'s raise and its resolve at once', async () => {
     const h = start(resolvedConfig({ alerts: [leveledAlert('freezer', ['warning', 'critical'])] }))
-    for (let index = 0; index < 4; index += 1) {
+    for (let index = 0; index < 5; index += 1) {
       h.controller.setLevel('freezer', 'warning', true)
       await flush()
-      h.controller.setLevel('freezer', 'warning', false)
-      await flush()
+      if (index < 4) {
+        h.controller.setLevel('freezer', 'warning', false)
+        await flush()
+      }
     }
-    h.controller.setLevel('freezer', 'warning', true)
-    await flush()
 
     h.controller.setLevel('freezer', 'critical', true)
     await flush()
-    expect(h.api.actions.at(-1)).toBe('trigger homebridge/freezer warning')
-    expect(h.controller.gauges().damped).toBe(1)
+    expect(h.api.actions.at(-1)).toBe('trigger homebridge/freezer critical')
+    expect(h.controller.gauges().damped).toBe(0)
 
     h.controller.setLevel('freezer', 'critical', false)
     h.controller.setLevel('freezer', 'warning', false)
     await flush()
     expect(h.api.actions.at(-1)).toBe('resolve homebridge/freezer')
-    expect(h.api.actions.filter((action) => action.includes('critical'))).toEqual([])
+  })
+
+  it('warns once per spell of damping, however often the alert flaps within it', async () => {
+    const h = start()
+    for (let index = 0; index < 9; index += 1) {
+      h.controller.setLevel('leak', 'critical', true)
+      await flush()
+      h.controller.setLevel('leak', 'critical', false)
+      await flush()
+    }
+
+    expect(h.api.actions.filter((action) => action.startsWith('trigger'))).toHaveLength(5)
+    expect(h.log.lines('warn')).toHaveLength(1)
   })
 
   it('ignores writes for unknown alerts and repeated writes that change nothing', async () => {
@@ -656,7 +668,7 @@ describe('the signal store', () => {
     const first = start(resolvedConfig({ alerts: [], signalPlugins: PLUGINS }), { createReader: scriptedReader([rows([row()])]) })
     await flush()
 
-    const config = resolvedConfig({ alerts: [], heldSignals: { all: false, plugins: ['homebridge-example'], signals: [] } })
+    const config = resolvedConfig({ alerts: [], heldSignals: { all: false, plugins: ['homebridge-example'], switches: { plugins: [], signals: [] } } })
     await first.controller.stop()
     running = running.filter((entry) => entry !== first.controller)
     const second = start(config, { api: first.api, createReader: scriptedReader([rows([], { catalog: [entry('homebridge-example', 'door')] })]) })
@@ -665,6 +677,26 @@ describe('the signal store', () => {
     expect(second.api.actions).toEqual(['trigger homebridge/homebridge-example/door warning'])
     expect(Object.keys((await stateOnDisk(second)).rowsSeen)).toEqual(['homebridge-example/door'])
     expect(second.log.lines('info').filter((line) => line.includes('allow it under Plugin Signals'))).toEqual([])
+  })
+
+  it('keeps paging a signal whose switch setting cannot be read, and keeps its switch following the row', async () => {
+    const switched = [allowedPlugin('homebridge-example', [signal({ signal: 'door', switch: true, switchName: 'Zone Two' })])]
+    const first = start(resolvedConfig({ alerts: [], signalPlugins: switched }), { createReader: scriptedReader([rows([row({ active: false })])]) })
+    await flush()
+
+    const config = resolvedConfig({
+      alerts: [],
+      signalPlugins: PLUGINS,
+      heldSignals: { all: false, plugins: [], switches: { plugins: [], signals: ['homebridge-example/door'] } },
+    })
+    await first.controller.stop()
+    running = running.filter((entry) => entry !== first.controller)
+    const second = start(config, { api: first.api, createReader: scriptedReader([rows([row({ active: false })]), rows([row({ active: true, updatedAt: Date.now() })])]) })
+    jest.advanceTimersByTime(2_000)
+    await flush()
+
+    expect(second.api.actions).toEqual(['trigger homebridge/homebridge-example/door warning'])
+    expect((await stateOnDisk(second)).switches['homebridge-example/door']?.on).toBe(true)
   })
 
   it('resolves what a plugin had open once it is no longer allowed', async () => {

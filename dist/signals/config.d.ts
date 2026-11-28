@@ -11,10 +11,16 @@ type SignalConfig = Pick<ResolvedConfig, 'signalPlugins'>;
 /** Nothing held. */
 export declare function noHeldSignals(): HeldSignals;
 /**
- * True when a signal's settings are held for an invalid entry, by
- * `<plugin>/<signal>`. Nothing is sent or removed for a held signal.
+ * True when a signal is held for an invalid entry, by `<plugin>/<signal>`:
+ * whether its plugin may page is unknown, so nothing is sent or removed.
  */
 export declare function isSignalHeld(config: Pick<ResolvedConfig, 'heldSignals'>, refKey: string): boolean;
+/**
+ * True when a signal's switch is kept as it was, by `<plugin>/<signal>`. Its
+ * accessory stays, answering No Response, and a signal that had a switch keeps
+ * following it. Every held signal's switch is held too.
+ */
+export declare function isSwitchHeld(config: Pick<ResolvedConfig, 'heldSignals'>, refKey: string): boolean;
 /** The plugins allowed to page. */
 export declare function allowedPlugins(config: SignalConfig): string[];
 /**

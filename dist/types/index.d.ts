@@ -122,20 +122,29 @@ export interface ResolvedSignalPlugin {
 }
 /**
  * Signal settings that failed validation but still say which plugin or signal
- * they belong to.
+ * they belong to. Without this, a hand-edited typo under `signals` would
+ * resolve live incidents and delete switches along with their automations.
  *
- * Held like an alert entry: rows, switches, delivered records and accessories
- * stay exactly as they were, and nothing is sent for them. Without this, a
- * hand-edited typo under `signals` would resolve live incidents and delete
- * switches along with their automations.
+ * Two strengths, each only as strong as it must be:
+ *
+ * - **Held** (`all`, `plugins`): it is unknown whether the plugin may page.
+ *   Rows, switches, delivered records and accessories stay exactly as they
+ *   were, and nothing is sent, like an invalid alert entry.
+ * - **Switch held** (`switches`): the signal is still allowed and still pages
+ *   from its row with its other settings. Only its switch is kept as it was:
+ *   its accessory answers No Response, and a signal that had a switch keeps
+ *   following it, because unchecking the box would delete it.
  */
 export interface HeldSignals {
     /** The whole `signals` value is unreadable, so every plugin's signals are held. */
     all: boolean;
-    /** Plugins whose entry is unreadable. */
+    /** Plugins whose entry or whose `allow` is unreadable. */
     plugins: string[];
-    /** `<plugin>/<signal>` keys whose settings are unreadable. */
-    signals: string[];
+    /** Switches kept as they were: every signal of a plugin, or one `<plugin>/<signal>`. */
+    switches: {
+        plugins: string[];
+        signals: string[];
+    };
 }
 /** Platform-wide options after validation and defaulting. */
 export interface ResolvedOptions {

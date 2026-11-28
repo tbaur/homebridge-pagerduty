@@ -11,28 +11,38 @@
  * prevents that inside one process, so the platform takes this lock before it
  * touches state.
  *
- * The lock is a small file holding the owner's pid and a heartbeat time. It is
- * held while that pid is alive *and* its heartbeat is recent. Either test alone
- * is not enough:
+ * The lock is a small file naming its owner (host and pid) and when the owner
+ * last refreshed it. It is held while the owner is alive *and* its heartbeat
+ * is recent:
  *
  * - A crashed owner leaves the file behind, and its pid may since belong to an
  *   unrelated process. The heartbeat stops, so the lock goes stale.
+ * - A pid means something only on its own host, so an owner on another host
+ *   (another container sharing the volume) is judged by its heartbeat alone.
  * - A clean restart releases the file, and a crash that frees the pid is
  *   noticed at once, so in the usual cases nobody waits for the heartbeat.
+ *
+ * A new file is created with a hard link, which fails if the file appeared in
+ * the meantime, so two instances starting together cannot both create it. A
+ * stale file is replaced, which two instances can still race; the platform
+ * re-checks the owner on a timer and the one that lost steps back.
  *
  * The cost of a wrong "held" is a delay, never a lost page for good: the
  * platform waits and retries, and a stale heartbeat always lets it in.
  */
 
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { hostname } from 'node:os'
 import { dirname } from 'node:path'
 
-import { LOCK_STALE_MS, PRIVATE_DIR_MODE, PRIVATE_FILE_MODE } from '../settings'
+import { LOCK_REFRESH_MS, LOCK_STALE_MS, PRIVATE_DIR_MODE, PRIVATE_FILE_MODE } from '../settings'
 import { errorCode } from '../utils/errors'
 
 /** Who holds the lock, as the file says. */
 export interface LockHolder {
   pid: number
+  /** Absent in a file that predates host tracking; read as this host. */
+  host?: string
   heartbeatAt: number
 }
 
@@ -43,10 +53,17 @@ export type LockResult = { held: true } | { held: false; holder: LockHolder }
 export interface InstanceLockOptions {
   path: string
   pid?: number
+  host?: string
   now?: () => number
-  /** Whether a process exists. Injectable so tests need no second process. */
+  /** Whether a process exists on this host. Injectable so tests need no second process. */
   isAlive?: (pid: number) => boolean
 }
+
+/** What the lock file holds: an owner, nothing, or something that is not a lock. */
+type LockFile = LockHolder | 'missing' | 'unreadable'
+
+/** Attempts at creating the file before giving up on a file that keeps changing. */
+const MAX_ACQUIRE_ATTEMPTS = 3
 
 /** True while a process with this pid exists, including one owned by another user. */
 export function isProcessAlive(pid: number): boolean {
@@ -64,13 +81,16 @@ export function isProcessAlive(pid: number): boolean {
 export class InstanceLock {
   private readonly path: string
   private readonly pid: number
+  private readonly host: string
   private readonly now: () => number
   private readonly isAlive: (pid: number) => boolean
   private held = false
+  private writtenAt = 0
 
   constructor(options: InstanceLockOptions) {
     this.path = options.path
     this.pid = options.pid ?? process.pid
+    this.host = options.host ?? hostname()
     this.now = options.now ?? Date.now
     this.isAlive = options.isAlive ?? isProcessAlive
   }
@@ -78,27 +98,40 @@ export class InstanceLock {
   /** Take the lock unless a live, recent owner has it. Throws only on a file system error. */
   acquire(): LockResult {
     mkdirSync(dirname(this.path), { recursive: true, mode: PRIVATE_DIR_MODE })
-    const holder = this.read()
-    if (holder !== undefined && holder.pid !== this.pid && this.isLive(holder)) {
-      return { held: false, holder }
+    for (let attempt = 0; attempt < MAX_ACQUIRE_ATTEMPTS; attempt += 1) {
+      const file = this.read()
+      if (file === 'missing') {
+        if (this.create()) {
+          return this.taken()
+        }
+        // Someone created it between the read and the link; judge theirs.
+        continue
+      }
+      if (file !== 'unreadable' && !this.isMine(file) && this.isLive(file)) {
+        return { held: false, holder: file }
+      }
+      this.write()
+      return this.taken()
     }
-    this.write()
-    this.held = true
-    return { held: true }
+    throw new Error('the instance lock kept changing while it was being taken')
   }
 
   /**
-   * Refresh the heartbeat. Returns the other owner when the file now names
-   * one, which happens only when two instances started at the same moment.
-   * The file is then left alone rather than fought over.
+   * Check the lock while holding it, and refresh it when it is due. Returns
+   * the other owner when the file now names one: two instances raced for a
+   * stale lock, and this one lost. The caller then steps back.
    */
   heartbeat(): LockHolder | undefined {
     if (!this.held) {
       return undefined
     }
-    const holder = this.read()
-    if (holder !== undefined && holder.pid !== this.pid) {
-      return holder
+    const file = this.read()
+    if (file !== 'missing' && file !== 'unreadable' && !this.isMine(file)) {
+      this.held = false
+      return file
+    }
+    if (file !== 'missing' && file !== 'unreadable' && this.now() - this.writtenAt < LOCK_REFRESH_MS) {
+      return undefined
     }
     this.write()
     return undefined
@@ -111,45 +144,100 @@ export class InstanceLock {
     }
     this.held = false
     try {
-      if (this.read()?.pid === this.pid) {
+      const file = this.read()
+      if (file !== 'missing' && file !== 'unreadable' && this.isMine(file)) {
         rmSync(this.path, { force: true })
       }
     } catch {
-      // The next start treats a leftover file from this pid as stale.
+      // A file left behind names this host and pid, which the next start on
+      // this host takes over at once.
     }
   }
 
-  private isLive(holder: LockHolder): boolean {
-    return this.now() - holder.heartbeatAt < LOCK_STALE_MS && this.isAlive(holder.pid)
+  private taken(): LockResult {
+    this.held = true
+    return { held: true }
   }
 
-  /** The holder the file names, or undefined when there is no usable file. */
-  private read(): LockHolder | undefined {
+  /** This host and pid. A pid on this host that is not this process cannot be this lock's owner. */
+  private isMine(holder: LockHolder): boolean {
+    return holder.pid === this.pid && (holder.host ?? this.host) === this.host
+  }
+
+  /**
+   * A recent heartbeat from a process that exists. A heartbeat from the future
+   * (the clock moved back) counts as stale, as an old one does. On another host
+   * the pid cannot be checked, so the heartbeat decides alone.
+   */
+  private isLive(holder: LockHolder): boolean {
+    if (Math.abs(this.now() - holder.heartbeatAt) >= LOCK_STALE_MS) {
+      return false
+    }
+    return (holder.host ?? this.host) !== this.host || this.isAlive(holder.pid)
+  }
+
+  private read(): LockFile {
     let raw: string
     try {
       raw = readFileSync(this.path, 'utf8')
     } catch (error) {
       if (errorCode(error) === 'ENOENT') {
-        return undefined
+        return 'missing'
       }
       throw error
     }
     try {
-      const parsed = JSON.parse(raw) as Partial<LockHolder> | null
-      const { pid, heartbeatAt } = parsed ?? {}
-      return Number.isInteger(pid) && typeof heartbeatAt === 'number' && Number.isFinite(heartbeatAt)
-        ? { pid: pid as number, heartbeatAt }
-        : undefined
+      const parsed = JSON.parse(raw) as Partial<Record<keyof LockHolder, unknown>> | null
+      const { pid, host, heartbeatAt } = parsed ?? {}
+      if (typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0) {
+        return 'unreadable'
+      }
+      if (typeof heartbeatAt !== 'number' || !Number.isFinite(heartbeatAt)) {
+        return 'unreadable'
+      }
+      return typeof host === 'string' ? { pid, host, heartbeatAt } : { pid, heartbeatAt }
     } catch {
-      return undefined
+      return 'unreadable'
+    }
+  }
+
+  private contents(): string {
+    const holder: LockHolder = { pid: this.pid, host: this.host, heartbeatAt: this.now() }
+    return `${JSON.stringify(holder)}\n`
+  }
+
+  /** Create the file only if there is none. A hard link fails when the name exists. */
+  private create(): boolean {
+    const temp = this.tempPath()
+    try {
+      writeFileSync(temp, this.contents(), { mode: PRIVATE_FILE_MODE })
+      linkSync(temp, this.path)
+      this.writtenAt = this.now()
+      return true
+    } catch (error) {
+      if (errorCode(error) === 'EEXIST') {
+        return false
+      }
+      throw error
+    } finally {
+      rmSync(temp, { force: true })
     }
   }
 
   /** Replace the file in one rename, so a reader never sees half of it. */
   private write(): void {
-    const temp = `${this.path}.${this.pid}.tmp`
-    const holder: LockHolder = { pid: this.pid, heartbeatAt: this.now() }
-    writeFileSync(temp, `${JSON.stringify(holder)}\n`, { mode: PRIVATE_FILE_MODE })
-    renameSync(temp, this.path)
+    const temp = this.tempPath()
+    try {
+      writeFileSync(temp, this.contents(), { mode: PRIVATE_FILE_MODE })
+      renameSync(temp, this.path)
+      this.writtenAt = this.now()
+    } catch (error) {
+      rmSync(temp, { force: true })
+      throw error
+    }
+  }
+
+  private tempPath(): string {
+    return `${this.path}.${this.pid}.tmp`
   }
 }

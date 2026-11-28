@@ -35,7 +35,7 @@ import {
   SIGNAL_STORE_FILE_NAME,
   STATE_FILE_NAME,
 } from './settings'
-import { allowedPlugins, isSignalHeld, signalSwitches } from './signals/config'
+import { allowedPlugins, isSignalHeld, isSwitchHeld, signalSwitches } from './signals/config'
 import { signalRefKey } from './signals/schema'
 import { SignalReader, type PollResult } from './signals/reader'
 import { computeDesired } from './state/desired'
@@ -182,7 +182,7 @@ export class AlertController {
     pruneSignals(state, {
       allowed: this.allowed,
       switches: new Set(this.switches.keys()),
-      held: (refKey) => isSignalHeld(this.config, refKey),
+      held: (refKey) => isSwitchHeld(this.config, refKey),
     })
     this.forgetRemovedAlerts()
     if (state.maintenance.on && !this.config.maintenance.switch) {
@@ -314,12 +314,13 @@ export class AlertController {
   private reconcileNow(): Plan {
     const state = this.requireState()
     const now = this.now()
+    const damped = this.dampedKeys(now)
     const plan = reconcile({
       desired: computeDesired(this.config, state),
       delivered: state.delivered,
       rejected: state.rejected,
       maintenanceOn: state.maintenance.on,
-      damped: this.dampedKeys(now),
+      damped,
       hashContext: {
         routingKeyFingerprint: state.routingKeyFingerprint ?? '',
         region: this.config.region,
@@ -327,7 +328,7 @@ export class AlertController {
       },
     })
     this.pruneRejections(plan)
-    this.noteDamping(plan, now)
+    this.noteDamping(plan, damped, now)
     this.health.observe(plan, now)
     if (this.sender.inOutage) {
       for (const action of plan.sendable) {
@@ -439,10 +440,15 @@ export class AlertController {
     return (times[times.length - FLAP_MAX_TRIGGERS] ?? 0) + FLAP_WINDOW_MS
   }
 
-  /** Warn once per spell of damping, and wake the sender when the first one ends. */
-  private noteDamping(plan: Plan, now: number): void {
+  /**
+   * Warn once per spell of damping, and wake the sender when the first one
+   * ends. A spell lasts until the target's window clears, not until its held
+   * trigger goes away: a flapping alert closes and reopens within one spell,
+   * and must not warn each time.
+   */
+  private noteDamping(plan: Plan, damped: ReadonlySet<string>, now: number): void {
     for (const key of this.dampedWarned) {
-      if (!plan.damped.includes(key)) {
+      if (!damped.has(key)) {
         this.dampedWarned.delete(key)
       }
     }
@@ -630,7 +636,7 @@ export class AlertController {
       rows: result.rows,
       complete: result.complete,
       allowed: this.allowed,
-      switches: new Set(this.switches.keys()),
+      switches: this.drivenSwitches(state),
       now: this.now(),
     })
     this.reportBadClocks(applied.timeOutOfRange)
@@ -646,6 +652,15 @@ export class AlertController {
       this.scheduleDeadline()
       this.kick()
     }
+  }
+
+  /**
+   * Switches a row change sets: every configured switch, plus a held switch
+   * that still has saved state, which keeps following its row as before.
+   */
+  private drivenSwitches(state: PersistedState): Set<string> {
+    const held = Object.keys(state.switches).filter((refKey) => isSwitchHeld(this.config, refKey))
+    return new Set([...this.switches.keys(), ...held])
   }
 
   /** Name each plugin once whose `updated_at` had to be replaced by the clock. */

@@ -44,7 +44,7 @@ export function resolvedConfig(overrides: Partial<ResolvedConfig> = {}): Resolve
     heldAlertIds: [],
     maintenance: { switch: true, name: 'PagerDuty Maintenance', maxMinutes: 240 },
     signalPlugins: [],
-    heldSignals: { all: false, plugins: [], signals: [] },
+    heldSignals: { all: false, plugins: [], switches: { plugins: [], signals: [] } },
     options: {
       deliveryFaultSensor: true,
       deliveryFaultSensorName: 'PagerDuty Delivery',

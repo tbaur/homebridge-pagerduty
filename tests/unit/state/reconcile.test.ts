@@ -139,6 +139,27 @@ describe('reconcile', () => {
     expect(plan.damped).toEqual(['alert:leak'])
   })
 
+  it('never holds a severity raise for a flapping target, because the raise is the page that says it got worse', () => {
+    const plan = run({
+      desired: [target({ severity: 'critical', summary: 'New text' })],
+      delivered: { 'alert:leak': { ...delivered('warning'), summary: 'Water detected' } },
+      damped: ['alert:leak'],
+    })
+
+    expect(summarize(plan)).toEqual(['trigger alert:leak critical'])
+    expect(plan.damped).toEqual([])
+  })
+
+  it('holds a flapping target\'s summary update', () => {
+    const plan = run({
+      desired: [target({ summary: 'New text' })],
+      delivered: { 'alert:leak': { ...delivered(), summary: 'Water detected' } },
+      damped: ['alert:leak'],
+    })
+
+    expect(plan.damped).toEqual(['alert:leak'])
+  })
+
   it('lets maintenance, not damping, account for a trigger held by both', () => {
     const plan = run({ desired: [target()], maintenanceOn: true, damped: ['alert:leak'] })
 

@@ -52,20 +52,31 @@ export declare class PagerDutyPlatform implements DynamicPlatformPlugin, Accesso
     /**
      * Start once this instance holds the storage directory's lock. While another
      * live instance holds it, keep the cached accessories at No Response and try
-     * again on every heartbeat.
+     * again on a timer.
      */
     private start;
+    /** Answer No Response, and start once the lock can be taken. */
+    private waitForLock;
     /**
-     * True when this instance may start. A file system error lets it start: the
-     * state file would hit the same error and disable the platform with a clear
-     * reason, and failing closed here would only hide that reason.
+     * True when this instance may start.
+     *
+     * On the first try, a file system error lets it start: the state file would
+     * hit the same error and disable the platform with a clear reason, and
+     * failing closed here would only hide that reason. While waiting for another
+     * instance, an error keeps it waiting, because that instance is still there.
      */
     private tryLock;
     private run;
     /** Keep the Plugin Signals section of the settings screen in line with the signal store. */
     private startSettingsScreen;
-    /** Refresh the lock, and say so once if another instance has written over it. */
+    /**
+     * Check the lock on a timer, refreshing it when due. If another instance now
+     * owns it, the two raced for a stale lock and this one lost, so it stops
+     * sending and waits rather than share the state file.
+     */
     private startHeartbeat;
+    /** Stop the controller and wait for the lock, leaving the state file to the other instance. */
+    private stepBack;
     private stop;
     /** Keep cached accessories registered, answering No Response. */
     private keepRestoredUnavailable;

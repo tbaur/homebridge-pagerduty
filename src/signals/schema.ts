@@ -98,11 +98,18 @@ export function pluginFromConfigKey(key: string): string | undefined {
   return !plugin.includes(':') && isAllowableSource(plugin) ? plugin : undefined
 }
 
-/** `cloud-offline` becomes `Cloud Offline`. Used until the user names the switch. */
+/**
+ * `cloud-offline` becomes `Cloud Offline`. Used until the user names the switch.
+ *
+ * Always a valid HomeKit name: the words are letters and digits joined by
+ * spaces. A signal name with no letters or digits, such as `-`, gets
+ * `Signal`, because HomeKit refuses a name that does not start and end with
+ * one.
+ */
 export function defaultSignalSwitchName(signal: string): string {
   const words = signal.split(/[-_.]+/).filter((word) => word.length > 0)
   const name = words.map((word) => `${word[0]?.toUpperCase() ?? ''}${word.slice(1)}`).join(' ')
-  return name.length > 0 ? name : signal
+  return name.length > 0 ? name : 'Signal'
 }
 
 /**

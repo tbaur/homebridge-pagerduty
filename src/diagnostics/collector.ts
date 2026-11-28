@@ -127,6 +127,11 @@ export class DiagnosticsCollector {
   }
 }
 
+function isAnythingHeld(config: ResolvedConfig): boolean {
+  const { all, plugins, switches } = config.heldSignals
+  return all || plugins.length > 0 || switches.plugins.length > 0 || switches.signals.length > 0
+}
+
 /**
  * The settings in effect, with the routing key and every alert name and
  * summary left out. Values are the validated ones: a `diagnosticsInterval` of
@@ -141,7 +146,7 @@ function redactConfig(config: ResolvedConfig): Record<string, unknown> {
     heldAlerts: config.heldAlertIds.length,
     maintenanceSwitch: config.maintenance.switch,
     signalPluginsAllowed: allowedPlugins(config).length,
-    signalsHeld: config.heldSignals.all || config.heldSignals.plugins.length > 0 || config.heldSignals.signals.length > 0,
+    signalsHeld: isAnythingHeld(config),
     deliveryFaultSensor: config.options.deliveryFaultSensor,
     dryRun: config.options.dryRun,
     diagnosticsInterval: config.options.diagnosticsInterval,

@@ -26,6 +26,7 @@
  * the state file.
  */
 
+import { hostname } from 'node:os'
 import { join } from 'node:path'
 
 import type { API, DynamicPlatformPlugin, Logging, PlatformAccessory, PlatformConfig } from 'homebridge'
@@ -45,16 +46,16 @@ import { DynamicSchemaWriter } from './dynamic-schema'
 import { formatDiagnosticLine, formatHealthTransitionLine } from './diagnostics/format'
 import {
   DATA_DIR_NAME,
+  LOCK_CHECK_MS,
   LOCK_FILE_NAME,
-  LOCK_HEARTBEAT_MS,
   PLATFORM_NAME,
   PLUGIN_NAME,
   readPluginVersion,
   UUID_PREFIX,
 } from './settings'
-import { isSignalHeld } from './signals/config'
+import { isSwitchHeld } from './signals/config'
 import { signalRefKey } from './signals/schema'
-import { InstanceLock } from './state/instance-lock'
+import { InstanceLock, type LockHolder } from './state/instance-lock'
 import type {
   AccessoryContext,
   DeliveryFaultReport,
@@ -173,48 +174,60 @@ export class PagerDutyPlatform implements DynamicPlatformPlugin, AccessoryHost {
   /**
    * Start once this instance holds the storage directory's lock. While another
    * live instance holds it, keep the cached accessories at No Response and try
-   * again on every heartbeat.
+   * again on a timer.
    */
   private start(config: ResolvedConfig): void {
     const lock = new InstanceLock({ path: join(this.api.user.storagePath(), DATA_DIR_NAME, LOCK_FILE_NAME) })
     this.lock = lock
     if (this.tryLock(lock, true)) {
-      this.run(config)
+      this.run(lock, config)
       return
     }
+    this.waitForLock(lock, config)
+  }
+
+  /** Answer No Response, and start once the lock can be taken. */
+  private waitForLock(lock: InstanceLock, config: ResolvedConfig): void {
     this.keepRestoredUnavailable()
     this.lockTimer = setInterval(() => {
       if (this.tryLock(lock, false)) {
         clearInterval(this.lockTimer)
         this.lockTimer = undefined
         this.log.info('the other instance is gone; starting')
-        this.run(config)
+        this.run(lock, config)
       }
-    }, LOCK_HEARTBEAT_MS)
+    }, LOCK_CHECK_MS)
     this.lockTimer.unref()
   }
 
   /**
-   * True when this instance may start. A file system error lets it start: the
-   * state file would hit the same error and disable the platform with a clear
-   * reason, and failing closed here would only hide that reason.
+   * True when this instance may start.
+   *
+   * On the first try, a file system error lets it start: the state file would
+   * hit the same error and disable the platform with a clear reason, and
+   * failing closed here would only hide that reason. While waiting for another
+   * instance, an error keeps it waiting, because that instance is still there.
    */
   private tryLock(lock: InstanceLock, firstTry: boolean): boolean {
     let result: ReturnType<InstanceLock['acquire']>
     try {
       result = lock.acquire()
     } catch (error) {
+      if (!firstTry) {
+        this.log.debug(`instance lock could not be checked (${describeError(error)}); still waiting`)
+        return false
+      }
       this.log.warn(`instance lock could not be checked (${describeError(error)}); starting without it`)
       return true
     }
     if (!result.held && firstTry) {
-      this.log.error(`another homebridge-pagerduty instance (pid ${result.holder.pid}) is using this storage directory. `
+      this.log.error(`another homebridge-pagerduty instance (${describeHolder(result.holder)}) is using this storage directory. `
         + 'Only one may run per Homebridge install; this one waits, and its accessories show No Response')
     }
     return result.held
   }
 
-  private run(config: ResolvedConfig): void {
+  private run(lock: InstanceLock, config: ResolvedConfig): void {
     const controller = new AlertController({
       config,
       log: this.log,
@@ -228,11 +241,11 @@ export class PagerDutyPlatform implements DynamicPlatformPlugin, AccessoryHost {
       const why = error instanceof StateUnreadableError ? 'saved state could not be loaded' : 'startup failed'
       this.log.error(`${why}: ${describeError(error)}. Platform disabled; cached accessories kept`)
       this.keepRestoredUnavailable()
-      this.lock?.release()
+      lock.release()
       return
     }
     this.controller = controller
-    this.startHeartbeat()
+    this.startHeartbeat(lock, config)
     this.startSettingsScreen(controller, config)
     const warnings: string[] = []
     const accessories = resolveAccessories(config, warnings)
@@ -261,28 +274,46 @@ export class PagerDutyPlatform implements DynamicPlatformPlugin, AccessoryHost {
     const writer = new DynamicSchemaWriter({ storageDir: this.api.user.storagePath(), log: this.log })
     this.schemaWriter = writer
     const write = (): void => {
-      void writer.write({ catalog: controller.signalCatalog() ?? [], signalPlugins: config.signalPlugins })
+      void writer.write({ catalog: controller.signalCatalog() ?? [], signalPlugins: config.signalPlugins, held: config.heldSignals })
     }
     controller.onCatalogChange(write)
     write()
   }
 
-  /** Refresh the lock, and say so once if another instance has written over it. */
-  private startHeartbeat(): void {
-    let warned = false
+  /**
+   * Check the lock on a timer, refreshing it when due. If another instance now
+   * owns it, the two raced for a stale lock and this one lost, so it stops
+   * sending and waits rather than share the state file.
+   */
+  private startHeartbeat(lock: InstanceLock, config: ResolvedConfig): void {
     this.lockTimer = setInterval(() => {
+      let other: LockHolder | undefined
       try {
-        const other = this.lock?.heartbeat()
-        if (other !== undefined && !warned) {
-          warned = true
-          this.log.error(`another homebridge-pagerduty instance (pid ${other.pid}) took this storage directory's lock. `
-            + 'Two instances overwrite each other\'s state; stop one of them')
-        }
+        other = lock.heartbeat()
       } catch (error) {
         this.log.debug(`instance lock heartbeat failed: ${describeError(error)}`)
+        return
       }
-    }, LOCK_HEARTBEAT_MS)
+      if (other !== undefined) {
+        void this.stepBack(lock, other, config)
+      }
+    }, LOCK_CHECK_MS)
     this.lockTimer.unref()
+  }
+
+  /** Stop the controller and wait for the lock, leaving the state file to the other instance. */
+  private async stepBack(lock: InstanceLock, other: LockHolder, config: ResolvedConfig): Promise<void> {
+    clearInterval(this.lockTimer)
+    this.lockTimer = undefined
+    this.log.error(`another homebridge-pagerduty instance (${describeHolder(other)}) took this storage directory's lock. `
+      + 'This one stops sending and waits, so the two do not overwrite each other\'s state')
+    this.stopDiagnostics()
+    const controller = this.controller
+    this.controller = undefined
+    await controller?.stop()
+    await this.schemaWriter?.flush()
+    this.schemaWriter = undefined
+    this.waitForLock(lock, config)
   }
 
   private async stop(): Promise<void> {
@@ -507,12 +538,19 @@ export class PagerDutyPlatform implements DynamicPlatformPlugin, AccessoryHost {
   }
 }
 
+/** `pid 1234`, or `pid 1234 on other-host` when the owner is on another host. */
+function describeHolder(holder: LockHolder): string {
+  return holder.host === undefined || holder.host === hostname()
+    ? `pid ${holder.pid}`
+    : `pid ${holder.pid} on ${forLog(holder.host)}`
+}
+
 /** True for an accessory of a held alert or a held signal. */
 function isHeld(context: AccessoryContext, config: ResolvedConfig): boolean {
   if (context.alertId !== undefined) {
     return config.heldAlertIds.includes(context.alertId)
   }
-  return context.signal !== undefined && isSignalHeld(config, signalRefKey(context.signal))
+  return context.signal !== undefined && isSwitchHeld(config, signalRefKey(context.signal))
 }
 
 /** `parseAccessoryContext` guarantees the identity fields for its kind. */

@@ -15,16 +15,30 @@ type SignalConfig = Pick<ResolvedConfig, 'signalPlugins'>
 
 /** Nothing held. */
 export function noHeldSignals(): HeldSignals {
-  return { all: false, plugins: [], signals: [] }
+  return { all: false, plugins: [], switches: { plugins: [], signals: [] } }
+}
+
+function pluginOf(refKey: string): string {
+  return refKey.slice(0, refKey.lastIndexOf('/'))
 }
 
 /**
- * True when a signal's settings are held for an invalid entry, by
- * `<plugin>/<signal>`. Nothing is sent or removed for a held signal.
+ * True when a signal is held for an invalid entry, by `<plugin>/<signal>`:
+ * whether its plugin may page is unknown, so nothing is sent or removed.
  */
 export function isSignalHeld(config: Pick<ResolvedConfig, 'heldSignals'>, refKey: string): boolean {
   const held = config.heldSignals
-  return held.all || held.signals.includes(refKey) || held.plugins.includes(refKey.slice(0, refKey.lastIndexOf('/')))
+  return held.all || held.plugins.includes(pluginOf(refKey))
+}
+
+/**
+ * True when a signal's switch is kept as it was, by `<plugin>/<signal>`. Its
+ * accessory stays, answering No Response, and a signal that had a switch keeps
+ * following it. Every held signal's switch is held too.
+ */
+export function isSwitchHeld(config: Pick<ResolvedConfig, 'heldSignals'>, refKey: string): boolean {
+  const { switches } = config.heldSignals
+  return isSignalHeld(config, refKey) || switches.signals.includes(refKey) || switches.plugins.includes(pluginOf(refKey))
 }
 
 /** The plugins allowed to page. */

@@ -62,14 +62,23 @@ export declare const SIGNAL_STORE_FILE_NAME = "signals.sqlite";
  * {@link DATA_DIR_NAME}. See `state/instance-lock.ts`.
  */
 export declare const LOCK_FILE_NAME = "instance.lock";
-/** How often the lock's owner refreshes it, and how often a waiting instance tries again. Policy. */
-export declare const LOCK_HEARTBEAT_MS = 30000;
 /**
- * A lock not refreshed for this long is stale and may be taken. Policy: four
- * missed heartbeats, so a busy event loop never loses it, and a crashed owner
- * whose pid was reused holds up the next start for two minutes at most.
+ * How often the lock's owner reads it to check that it still owns it, and how
+ * often a waiting instance tries again. Policy. A read writes nothing.
  */
-export declare const LOCK_STALE_MS = 120000;
+export declare const LOCK_CHECK_MS = 30000;
+/**
+ * How often the lock's owner rewrites its heartbeat. Policy: every two
+ * minutes rather than every check, to spare SD cards a write every 30 seconds.
+ */
+export declare const LOCK_REFRESH_MS = 120000;
+/**
+ * A lock not refreshed for this long is stale and may be taken. Policy: more
+ * than two missed refreshes, so a busy event loop never loses it. A crashed
+ * owner whose pid was reused, or an owner on another host, holds up the next
+ * start for five minutes at most.
+ */
+export declare const LOCK_STALE_MS = 300000;
 /** Owner-only: alert names and times are nobody else's business. */
 export declare const PRIVATE_FILE_MODE = 384;
 /** Owner-only, so SQLite's side files are private from the moment they exist. */
@@ -106,13 +115,13 @@ export declare const OUTAGE_REWARN_MS: number;
 export declare const DELIVERY_HEALTH_TICK_MS = 5000;
 /**
  * Flap damping. Policy. An alert that has sent {@link FLAP_MAX_TRIGGERS}
- * triggers within {@link FLAP_WINDOW_MS} sends no more until the oldest of
- * them is that old. Then its current state goes out.
+ * triggers within {@link FLAP_WINDOW_MS} sends no new alert or summary update
+ * until the oldest of them is that old. Then its current state goes out.
  *
  * One flapping condition must not push the shared sender into PagerDuty's rate
  * limit, because that backoff delays every other page. Five triggers in ten
- * minutes has already told on-call that something is wrong. Resolves are
- * never held.
+ * minutes has already told on-call that something is wrong. Severity raises
+ * and resolves are never held: neither can flap, and each says something new.
  */
 export declare const FLAP_MAX_TRIGGERS = 5;
 export declare const FLAP_WINDOW_MS: number;

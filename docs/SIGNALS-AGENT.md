@@ -11,7 +11,7 @@ The examples use `homebridge-example`. Use the plugin's real package name from i
 - While a row has `active = 1`, homebridge-pagerduty keeps a PagerDuty alert open for it. When the row changes to `active = 0`, it resolves the alert.
 - Once the plugin has written a row, it appears with its signals under **Plugin Signals** in homebridge-pagerduty's settings screen, after the next restart. homebridge-pagerduty ignores every row until the user checks **Allow this plugin to page** there. The writing plugin cannot change that setting, and must not try.
 - For each signal, the user can change the PagerDuty message and severity, let it page during maintenance, mute it, or give it a HomeKit switch. The writing plugin does not need to do anything for that.
-- homebridge-pagerduty checks the file every 2 seconds. Only a change to `active`, `severity` or `summary` sends anything to PagerDuty.
+- homebridge-pagerduty checks the file every 2 seconds. Only a change to `active`, `severity` or `summary` sends anything to PagerDuty, and a `summary` change sends nothing once the user has set their own message for that signal.
 
 ## Do not
 

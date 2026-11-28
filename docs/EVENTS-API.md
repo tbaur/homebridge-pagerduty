@@ -43,7 +43,7 @@ An outage logs one `warn` when it starts, repeats it at most hourly, and logs on
 
 The sender sends resolves first, then new alerts and severity raises, then summary updates. A summary update tells on-call nothing new, so it never waits in front of a page.
 
-An alert that has sent 5 triggers in 10 minutes is flapping. Its further triggers wait until the oldest of those 5 is 10 minutes old, and then its current state goes out. One `warn` says so. Resolves are never held. This keeps one flapping condition from pushing the shared sender into PagerDuty's rate limit, whose backoff would delay every other page.
+An alert that has sent 5 triggers in 10 minutes is flapping. Its next new alert or summary update waits until the oldest of those 5 is 10 minutes old, and then its current state goes out. One `warn` says so for each spell. A severity raise and a resolve are never held: neither can flap, because lowering sends nothing, and each tells on-call something new. This keeps one flapping condition from pushing the shared sender into PagerDuty's rate limit, whose backoff would delay every other page.
 
 The connection deadline is 5 seconds and the whole request must finish in 30. A response larger than 64 KiB is refused.
 

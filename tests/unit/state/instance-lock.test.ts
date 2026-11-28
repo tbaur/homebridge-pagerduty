@@ -9,12 +9,16 @@
  * every way the lock can be held is pinned here with the way it goes stale.
  */
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+// The module object itself, not a namespace copy, so a spy reaches the code under test.
+import fs = require('node:fs')
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { LOCK_STALE_MS } from '../../../src/settings'
+import { LOCK_REFRESH_MS, LOCK_STALE_MS } from '../../../src/settings'
 import { InstanceLock, isProcessAlive, type InstanceLockOptions } from '../../../src/state/instance-lock'
+
+const NOW = 1_800_000_000_000
 
 let dir: string
 let path: string
@@ -29,86 +33,200 @@ afterEach(() => {
 })
 
 function lock(overrides: Partial<InstanceLockOptions> = {}): InstanceLock {
-  return new InstanceLock({ path, pid: 100, now: () => 1_000_000, isAlive: () => true, ...overrides })
+  return new InstanceLock({ path, pid: 100, host: 'host-a', now: () => NOW, isAlive: () => true, ...overrides })
 }
 
 function holder(): unknown {
   return JSON.parse(readFileSync(path, 'utf8'))
 }
 
-describe('InstanceLock', () => {
-  it('takes a free lock, owner-only, and releases it', () => {
+function writeHolder(value: unknown): void {
+  mkdirSync(join(dir, 'homebridge-pagerduty'), { recursive: true })
+  writeFileSync(path, typeof value === 'string' ? value : JSON.stringify(value))
+}
+
+function code(name: string): Error {
+  return Object.assign(new Error(name), { code: name })
+}
+
+describe('InstanceLock: taking the lock', () => {
+  it('takes a free lock, owner-only, naming its host and pid, and releases it', () => {
     const subject = lock()
 
     expect(subject.acquire()).toEqual({ held: true })
-    expect(holder()).toEqual({ pid: 100, heartbeatAt: 1_000_000 })
+    expect(holder()).toEqual({ pid: 100, host: 'host-a', heartbeatAt: NOW })
     if (process.platform !== 'win32') {
       expect(statSync(path).mode & 0o777).toBe(0o600)
     }
 
     subject.release()
     expect(() => statSync(path)).toThrow()
+    expect(readdirSync(join(dir, 'homebridge-pagerduty'))).toEqual([])
   })
 
-  it('waits for a live owner with a recent heartbeat', () => {
+  it('waits for a live owner on this host with a recent heartbeat', () => {
     lock({ pid: 200 }).acquire()
 
-    expect(lock().acquire()).toEqual({ held: false, holder: { pid: 200, heartbeatAt: 1_000_000 } })
-    expect(holder()).toEqual({ pid: 200, heartbeatAt: 1_000_000 })
+    expect(lock().acquire()).toEqual({ held: false, holder: { pid: 200, host: 'host-a', heartbeatAt: NOW } })
+    expect(holder()).toEqual({ pid: 200, host: 'host-a', heartbeatAt: NOW })
   })
 
-  it('takes the lock from an owner whose process is gone', () => {
+  it('takes the lock from an owner on this host whose process is gone', () => {
     lock({ pid: 200 }).acquire()
 
     expect(lock({ isAlive: (pid) => pid !== 200 }).acquire()).toEqual({ held: true })
   })
 
   it('takes the lock from a live pid whose heartbeat stopped, because that pid may be reused', () => {
-    lock({ pid: 200, now: () => 1_000_000 - LOCK_STALE_MS }).acquire()
+    lock({ pid: 200, now: () => NOW - LOCK_STALE_MS }).acquire()
 
     expect(lock().acquire()).toEqual({ held: true })
-    expect(holder()).toEqual({ pid: 100, heartbeatAt: 1_000_000 })
+    expect(holder()).toEqual({ pid: 100, host: 'host-a', heartbeatAt: NOW })
   })
 
-  it('takes a lock that names its own pid, or that cannot be read', () => {
+  it('treats a heartbeat from the future as stale, so a clock moved back cannot block a start', () => {
+    lock({ pid: 200, now: () => NOW + LOCK_STALE_MS }).acquire()
+
+    expect(lock().acquire()).toEqual({ held: true })
+  })
+
+  it('takes a lock naming its own host and pid, which a crash and restart leaves behind', () => {
     lock().acquire()
-    expect(lock().acquire()).toEqual({ held: true })
 
-    writeFileSync(path, 'not json')
-    expect(lock().acquire()).toEqual({ held: true })
-    writeFileSync(path, '{"pid":"x"}')
-    expect(lock().acquire()).toEqual({ held: true })
-    writeFileSync(path, 'null')
     expect(lock().acquire()).toEqual({ held: true })
   })
 
-  it('refreshes the heartbeat, and reports another owner instead of overwriting it', () => {
-    let now = 1_000_000
+  it('judges an owner on another host by its heartbeat alone, even when the pids match', () => {
+    const isAlive = jest.fn(() => false)
+    lock({ host: 'host-b' }).acquire()
+
+    expect(lock({ isAlive }).acquire()).toEqual({ held: false, holder: { pid: 100, host: 'host-b', heartbeatAt: NOW } })
+    expect(isAlive).not.toHaveBeenCalled()
+
+    expect(lock({ isAlive, now: () => NOW + LOCK_STALE_MS }).acquire()).toEqual({ held: true })
+  })
+
+  it('reads a lock without a host as this host\'s', () => {
+    writeHolder({ pid: 200, heartbeatAt: NOW })
+
+    expect(lock().acquire()).toEqual({ held: false, holder: { pid: 200, heartbeatAt: NOW } })
+    expect(lock({ pid: 200 }).acquire()).toEqual({ held: true })
+  })
+
+  it.each([['not json'], ['{"pid":"x","heartbeatAt":1}'], ['{"pid":0,"heartbeatAt":1}'], ['{"pid":-1,"heartbeatAt":1}'], ['{"pid":5}'], ['null'], ['7']])(
+    'takes over a lock file it cannot read: %s',
+    (contents) => {
+      writeHolder(contents)
+
+      expect(lock().acquire()).toEqual({ held: true })
+      expect(holder()).toEqual({ pid: 100, host: 'host-a', heartbeatAt: NOW })
+    },
+  )
+})
+
+describe('InstanceLock: two instances at once', () => {
+  it('lets only one create the file: the other finds it and waits', () => {
+    const link = jest.spyOn(fs, 'linkSync').mockImplementationOnce((_existing, target) => {
+      writeFileSync(target, JSON.stringify({ pid: 200, host: 'host-a', heartbeatAt: NOW }))
+      throw code('EEXIST')
+    })
+
+    expect(lock().acquire()).toEqual({ held: false, holder: { pid: 200, host: 'host-a', heartbeatAt: NOW } })
+    expect(link).toHaveBeenCalledTimes(1)
+    expect(readdirSync(join(dir, 'homebridge-pagerduty'))).toEqual(['instance.lock'])
+  })
+
+  it('gives up with an error when the file keeps appearing and vanishing', () => {
+    jest.spyOn(fs, 'linkSync').mockImplementation(() => {
+      throw code('EEXIST')
+    })
+
+    expect(() => lock().acquire()).toThrow('the instance lock kept changing while it was being taken')
+  })
+
+  it('reports a file system that cannot link, and leaves no temporary file', () => {
+    jest.spyOn(fs, 'linkSync').mockImplementation(() => {
+      throw code('ENOTSUP')
+    })
+
+    expect(() => lock().acquire()).toThrow('ENOTSUP')
+    expect(readdirSync(join(dir, 'homebridge-pagerduty'))).toEqual([])
+  })
+
+  it('leaves no temporary file when replacing a stale lock fails', () => {
+    writeHolder({ pid: 200, host: 'host-a', heartbeatAt: 1 })
+    jest.spyOn(fs, 'renameSync').mockImplementation(() => {
+      throw code('EIO')
+    })
+
+    expect(() => lock().acquire()).toThrow('EIO')
+    expect(readdirSync(join(dir, 'homebridge-pagerduty'))).toEqual(['instance.lock'])
+  })
+})
+
+describe('InstanceLock: holding the lock', () => {
+  it('reads on every check but rewrites the heartbeat only when a refresh is due', () => {
+    let now = NOW
     const subject = lock({ now: () => now })
     expect(subject.heartbeat()).toBeUndefined()
     subject.acquire()
 
-    now += 30_000
+    now += LOCK_REFRESH_MS - 1
     expect(subject.heartbeat()).toBeUndefined()
-    expect(holder()).toEqual({ pid: 100, heartbeatAt: 1_030_000 })
+    expect(holder()).toEqual({ pid: 100, host: 'host-a', heartbeatAt: NOW })
 
-    writeFileSync(path, JSON.stringify({ pid: 200, heartbeatAt: now }))
-    expect(subject.heartbeat()).toEqual({ pid: 200, heartbeatAt: 1_030_000 })
-    expect(holder()).toEqual({ pid: 200, heartbeatAt: 1_030_000 })
+    now += 1
+    expect(subject.heartbeat()).toBeUndefined()
+    expect(holder()).toEqual({ pid: 100, host: 'host-a', heartbeatAt: NOW + LOCK_REFRESH_MS })
+  })
+
+  it('puts back a lock file that was deleted or damaged while it held it', () => {
+    const subject = lock()
+    subject.acquire()
+
+    rmSync(path)
+    subject.heartbeat()
+    expect(holder()).toEqual({ pid: 100, host: 'host-a', heartbeatAt: NOW })
+
+    writeHolder('garbage')
+    subject.heartbeat()
+    expect(holder()).toEqual({ pid: 100, host: 'host-a', heartbeatAt: NOW })
+  })
+
+  it('reports another owner, stops holding, and leaves that owner\'s file alone', () => {
+    const subject = lock()
+    subject.acquire()
+    writeHolder({ pid: 200, host: 'host-a', heartbeatAt: NOW })
+
+    expect(subject.heartbeat()).toEqual({ pid: 200, host: 'host-a', heartbeatAt: NOW })
+    expect(subject.heartbeat()).toBeUndefined()
+    subject.release()
+    expect(holder()).toEqual({ pid: 200, host: 'host-a', heartbeatAt: NOW })
   })
 
   it('leaves another owner\'s file alone on release, and releases only once', () => {
     const subject = lock()
     subject.acquire()
-    writeFileSync(path, JSON.stringify({ pid: 200, heartbeatAt: 1 }))
+    writeHolder({ pid: 200, host: 'host-a', heartbeatAt: 1 })
 
     subject.release()
     subject.release()
 
-    expect(holder()).toEqual({ pid: 200, heartbeatAt: 1 })
+    expect(holder()).toEqual({ pid: 200, host: 'host-a', heartbeatAt: 1 })
   })
 
-  it('reports a file system error to the caller', () => {
+  it('never throws on release, even when the file cannot be read', () => {
+    const subject = lock()
+    subject.acquire()
+    rmSync(path)
+    mkdirSync(path)
+
+    expect(() => subject.release()).not.toThrow()
+  })
+})
+
+describe('InstanceLock: file system errors', () => {
+  it('reports a directory it cannot create', () => {
     writeFileSync(join(dir, 'homebridge-pagerduty'), 'in the way')
 
     expect(() => lock().acquire()).toThrow()

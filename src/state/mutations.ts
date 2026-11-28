@@ -262,8 +262,9 @@ export function applySignalSwitchWrite(state: PersistedState, refKey: string, wr
  * state for signals that no longer have a switch.
  *
  * Delivered records stay, so the reconciler still resolves anything that was
- * open. Only the memory of the row or switch goes. A held signal keeps both,
- * because its settings could not be read and nobody chose to remove it.
+ * open. Only the memory of the row or switch goes. A held signal or held
+ * switch keeps both, because its settings could not be read and nobody chose
+ * to remove it.
  */
 export function pruneSignals(
   state: PersistedState,

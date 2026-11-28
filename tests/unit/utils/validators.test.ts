@@ -83,7 +83,7 @@ describe('validateConfig: platform fields', () => {
       heldAlertIds: [],
       maintenance: { switch: false, name: 'PagerDuty Maintenance', maxMinutes: 240 },
       signalPlugins: [],
-      heldSignals: { all: false, plugins: [], signals: [] },
+      heldSignals: { all: false, plugins: [], switches: { plugins: [], signals: [] } },
       options: {
         deliveryFaultSensor: true,
         deliveryFaultSensorName: 'PagerDuty Delivery',
@@ -239,14 +239,16 @@ describe('validateConfig: plugin signals', () => {
     expect(result.status).toBe('ok')
     expect(result.config?.signalPlugins.map((entry) => entry.plugin)).toEqual(['homebridge-example', '@scope/homebridge-x'])
     expect(result.config?.signalPlugins[0]!.signals.map((entry) => entry.signal)).toEqual(['window'])
-    expect(result.config?.heldSignals).toEqual({ all: false, plugins: ['homebridge-list'], signals: ['homebridge-example/door'] })
+    expect(result.config?.heldSignals).toEqual({
+      all: false, plugins: ['homebridge-list'], switches: { plugins: [], signals: ['homebridge-example/door'] },
+    })
     expect(result.warnings).toEqual([
       'signals: Bad Name is not a package name; skipped',
       'signals: homebridge-pagerduty is not a package name; skipped',
       'signals: a:b:c is not a package name; skipped',
       'signals.homebridge-list is not an object; held until fixed (nothing is sent or removed)',
       'signals.homebridge-example: Bad Signal is not a signal name; skipped',
-      'signals.homebridge-example.signals.door is not an object; held until fixed (nothing is sent or removed)',
+      'signals.homebridge-example.signals.door is not an object; it pages with the plugin\'s settings, and its switch is kept as it is until fixed',
       'signals: @scope/homebridge-x appears twice; the second entry is skipped',
     ])
   })
@@ -255,28 +257,51 @@ describe('validateConfig: plugin signals', () => {
     const result = validateConfig(base({ signals: ['homebridge-example'] }))
 
     expect(result.status).toBe('ok')
-    expect(result.config?.heldSignals).toEqual({ all: true, plugins: [], signals: [] })
+    expect(result.config?.heldSignals).toEqual({ all: true, plugins: [], switches: { plugins: [], signals: [] } })
     expect(result.warnings).toEqual(['signals is not an object; every plugin\'s signals are held until fixed (nothing is sent or removed)'])
   })
 
-  it.each<[string, SignalPluginConfig, string]>([
-    ['a signals list that is not an object', { allow: true, signals: [] as unknown as Record<string, unknown> }, 'has signals that is not an object'],
-    ['an allow that is not true or false', { allow: 'true' }, 'has an allow that is not true or false'],
-  ])('holds a plugin with %s', (_case, entry, problem) => {
-    const result = validateConfig(base({ signals: { 'homebridge-example': entry } }))
+  it('holds a plugin whose allow is not true or false, because whether it may page is unknown', () => {
+    const result = validateConfig(base({ signals: { 'homebridge-example': { allow: 'true' } } }))
 
     expect(result.config?.signalPlugins).toEqual([])
     expect(result.config?.heldSignals.plugins).toEqual(['homebridge-example'])
-    expect(result.warnings).toEqual([`signals.homebridge-example ${problem}; held until fixed (nothing is sent or removed)`])
+    expect(result.warnings).toEqual(['signals.homebridge-example.allow is not true or false; held until fixed (nothing is sent or removed)'])
   })
 
-  it('holds a signal whose checkboxes are not true or false', () => {
-    const result = validateConfig(base({ signals: { 'homebridge-example': { allow: true, signals: { door: { switch: 'yes', enabled: 1 } } } } }))
+  it('keeps paging a plugin whose signals list is not an object, and keeps its switches as they are', () => {
+    const result = validateConfig(base({ signals: { 'homebridge-example': { allow: true, signals: [] as unknown as Record<string, unknown> } } }))
 
-    expect(result.config?.signalPlugins[0]!.signals).toEqual([])
-    expect(result.config?.heldSignals.signals).toEqual(['homebridge-example/door'])
+    expect(result.config?.signalPlugins).toEqual([{ plugin: 'homebridge-example', allow: true, signals: [] }])
+    expect(result.config?.heldSignals.switches.plugins).toEqual(['homebridge-example'])
     expect(result.warnings).toEqual([
-      'signals.homebridge-example.signals.door has enabled, switch that is not true or false; held until fixed (nothing is sent or removed)',
+      'signals.homebridge-example.signals is not an object; its signals page with the plugin\'s settings, and their switches are kept as it is until fixed',
+    ])
+  })
+
+  it('reads null as not set, so a tool that writes null changes nothing', () => {
+    const result = validateConfig(base({
+      signals: {
+        'homebridge-example': { allow: true, signals: { door: { enabled: null, switch: null, bypassMaintenance: null } } },
+        'homebridge-other': { allow: null, signals: null },
+      },
+    }))
+
+    expect(result.warnings).toEqual([])
+    expect(result.config?.heldSignals).toEqual({ all: false, plugins: [], switches: { plugins: [], signals: [] } })
+    expect(result.config?.signalPlugins[0]!.signals[0]).toEqual(expect.objectContaining({ enabled: true, switch: false, bypassMaintenance: false }))
+    expect(result.config?.signalPlugins[1]).toEqual({ plugin: 'homebridge-other', allow: false, signals: [] })
+  })
+
+  it('keeps paging a signal whose checkboxes are not true or false: the default, and its switch kept as it is', () => {
+    const result = validateConfig(base({ signals: { 'homebridge-example': { allow: true, signals: { door: { switch: 'yes', enabled: 1, bypassMaintenance: 'no' } } } } }))
+
+    expect(result.config?.signalPlugins[0]!.signals[0]).toEqual(expect.objectContaining({ signal: 'door', enabled: true, switch: false, bypassMaintenance: false }))
+    expect(result.config?.heldSignals.switches.signals).toEqual(['homebridge-example/door'])
+    expect(result.warnings).toEqual([
+      'signals.homebridge-example.signals.door.switch is not true or false; the signal still pages, and its switch is kept as it is until fixed',
+      'signals.homebridge-example.signals.door.enabled is not true or false; using true',
+      'signals.homebridge-example.signals.door.bypassMaintenance is not true or false; using false',
     ])
   })
 
@@ -378,6 +403,14 @@ describe('levelSwitchName', () => {
     const name = levelSwitchName('n'.repeat(64), 'warning')
     expect(name).toHaveLength(64)
     expect(name.endsWith('n Warning')).toBe(true)
+    expect(HOMEKIT_NAME_PATTERN.test(name)).toBe(true)
+  })
+
+  it('never cuts a character that takes two UTF-16 units in half', () => {
+    const name = levelSwitchName('\u{1D400}'.repeat(30), 'critical')
+
+    expect(name.length).toBeLessThanOrEqual(64)
+    expect(name).toBe(`${'\u{1D400}'.repeat(27)} Critical`)
     expect(HOMEKIT_NAME_PATTERN.test(name)).toBe(true)
   })
 

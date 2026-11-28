@@ -95,7 +95,7 @@ Maintenance turns itself off after `maintenance.maxMinutes` (default 240, at mos
 
 ### Flapping
 
-An alert that has sent 5 triggers in 10 minutes is flapping, usually because an automation or a sensor keeps turning it on and off. Its next triggers wait until the oldest of those 5 is 10 minutes old, and then its current state is sent. Resolves always go out at once. One `warn` names the alert and says how long it waits.
+An alert that has sent 5 triggers in 10 minutes is flapping, usually because an automation or a sensor keeps turning it on and off. Its next new alert or summary update waits until the oldest of those 5 is 10 minutes old, and then its current state is sent. A severity raise and a resolve always go out at once, so an alert that gets worse still pages at the higher severity. One `warn` names the alert and says how long it waits, once for each spell of flapping.
 
 The point is everyone else's pages. PagerDuty rate-limits each integration key, and a rate limit makes the plugin wait minutes before it sends anything. Without this, one flapping alert could hold up a real page.
 
@@ -121,7 +121,7 @@ For every alert, the plugin saves two things to disk: what should be true, based
 - **An invalid alert entry is held.** Its switch, its saved state and any open PagerDuty alert stay exactly as they were until the entry is fixed. A typo in a summary cannot resolve a live incident or delete a tile.
 - **A removed alert** (its `id` is gone from the config) is resolved if it was open, and its switches are removed.
 - **A changed integration key:** PagerDuty ignores a resolve sent on a different key. The plugin names each alert that was open on the old key in one `warn` so you can resolve it by hand, then sends anything still active on the new key. The state file stores only a one-way fingerprint of the key.
-- **One instance per install:** two copies of the plugin on one storage directory, such as in two child bridges, would overwrite each other's record of what PagerDuty accepted. The plugin holds a lock file while it runs. A second copy logs an `error`, keeps its accessories at No Response, and starts on its own once the first one stops. A lock left by a crash is taken over at once if its process is gone, and within 2 minutes otherwise.
+- **One instance per install:** two copies of the plugin on one storage directory, such as in two child bridges, would overwrite each other's record of what PagerDuty accepted. The plugin holds a lock file while it runs, naming its host and process. A second copy logs an `error`, keeps its accessories at No Response, and starts on its own once the first one stops. If two copies start at the same moment and both take a stale lock, the one that lost notices within 30 seconds, stops sending and waits. A lock left by a crash is taken over at once if its process is gone, and within 5 minutes otherwise, including a lock from another host (another container sharing the storage directory), whose process cannot be checked.
 
 Files written: everything goes in one `homebridge-pagerduty` directory inside the Homebridge storage directory, readable only by its owner. It holds `state.json`, `instance.lock` while the plugin runs, and, once a plugin is allowed or another plugin has created it, `signals-2026-10-24/signals.sqlite` with its `-wal` and `-shm` files. `signals-2026-10-24` names the signal store interface, and is explained in [SIGNALS.md](SIGNALS.md#interface-identifier). The settings screen for Plugin Signals is written to `.homebridge-pagerduty-v1.schema.json` in the storage directory itself, where the Homebridge UI looks for it. The state file is replaced atomically on every change. Changes that arrive while a write is in progress are merged into the next write. Deleting the directory removes everything the plugin wrote; do that only with no alerts open, because the plugin then forgets what is open in PagerDuty.
 
@@ -189,9 +189,14 @@ Each signal takes:
 
 A problem here never stops the plugin, and each one logs a `warn`:
 
-- **An entry that cannot be read is held,** like an invalid alert. That is a plugin entry or signal entry that is not an object, an `allow`, `enabled`, `switch` or `bypassMaintenance` that is not `true` or `false` (`"true"` in quotes, for example), or a `signals` value that is not an object. Its open alerts, switches and saved state stay as they were, its switches show No Response, and nothing is sent for it until it is fixed. Treating it as unchecked would resolve live incidents and delete switches with their automations.
+- **`null` counts as not set.** Some tools write it for an empty box.
+- **When it is unknown whether a plugin may page, it is held,** like an invalid alert. That is the whole `signals` value, or a plugin's entry, that is not an object, or an `allow` that is not `true` or `false` (`"true"` in quotes, for example). Its open alerts, switches and saved state stay as they were, its switches show No Response, and nothing is sent for it until it is fixed. Treating it as not allowed would resolve live incidents and delete switches with their automations.
+- **When only a signal's settings cannot be read, it keeps paging,** and only its switch is kept as it is. That is a plugin's `signals` that is not an object, a signal entry that is not an object, or a `switch` that is not `true` or `false`. The signal pages with the defaults for what could not be read. Its switch shows No Response and, if it had one, keeps following the signal, because treating the box as unchecked would delete it.
+- **An `enabled` or `bypassMaintenance` that is not `true` or `false`** uses its default, `true` and `false`.
 - **A key that is not a package or signal name is skipped.** No earlier start could have read it either.
 - **A bad message, severity or switch name** falls back to its default.
+
+The settings screen keeps a section for every held entry, so saving it does not drop one.
 
 ### HomeKit names
 
@@ -260,7 +265,7 @@ HomeKit accepts a name that starts and ends with a letter or digit and holds onl
 - **Out-of-range numbers:** clamped, with a `warn`.
 - **An unusable maintenance switch or delivery sensor name** (too long, not text, or with control characters): the default name is used, with a `warn`.
 - **A name HomeKit would refuse:** fixed as [HomeKit names](#homekit-names) describes, with a `warn`. An alert is never held for its name.
-- **A `signals` entry that cannot be read:** held, as [`signals` entries](#signals-entries) describes.
+- **A `signals` entry that cannot be read:** held, or its switch kept, as [`signals` entries](#signals-entries) describes.
 
 ## Accessory identity
 
@@ -309,8 +314,10 @@ Only one `PagerDuty` platform is supported per Homebridge. A second block in the
 | `could not update the settings screen (...); Plugin Signals may be out of date` | warn | The settings screen file could not be written. Paging is not affected |
 | `at most 20 signal switches are created; skipped ...` | warn | More than 20 signals have Create HomeKit Switch checked. The named ones get no switch but still page |
 | `alert leak: name #1 Leak is not a valid HomeKit name; using 1 Leak` | warn | A name HomeKit would refuse, fixed. Optional names log `maintenance.name ...` and the like |
-| `signals.homebridge-example has an allow that is not true or false; held until fixed (nothing is sent or removed)` | warn | A `signals` entry that cannot be read. The startup report adds `Signals from homebridge-example held until its entry is fixed` |
-| `another homebridge-pagerduty instance (pid 1234) is using this storage directory. ...` | error | A second copy of the plugin is running on this install. This one waits, and logs `the other instance is gone; starting` when it can start |
+| `signals.homebridge-example.allow is not true or false; held until fixed (nothing is sent or removed)` | warn | A `signals` entry that leaves unknown whether the plugin may page. The startup report adds `Signals from homebridge-example held until its entry is fixed` |
+| `signals.homebridge-example.signals.door.switch is not true or false; the signal still pages, and its switch is kept as it is until fixed` | warn | A signal's settings that cannot be read. The startup report adds `Signal switch of homebridge-example/door kept as it is until its entry is fixed` |
+| `another homebridge-pagerduty instance (pid 1234) is using this storage directory. ...` | error | A second copy of the plugin is running on this install. This one waits, and logs `the other instance is gone; starting` when it can start. `pid 1234 on other-host` names an owner on another host |
+| `another homebridge-pagerduty instance (pid 1234) took this storage directory's lock. ...` | error | Two copies started together, and this one lost the lock. It stops sending and waits, like the line above |
 | `tightened /path/to/homebridge-pagerduty/signals-2026-10-24/signals.sqlite-wal to owner-only` | info | A store file had a looser mode |
 
 Names and values that come from config or from other plugins are escaped and length-capped before they reach the log.
@@ -326,7 +333,7 @@ Health: healthy | open 1 | pending 0 | held 0 | store ok | api p50 120ms p95 300
 - `open`: alerts that PagerDuty has accepted as open.
 - `pending`: alerts waiting to be sent.
 - `held`: alerts held by maintenance.
-- `damped`: alerts whose triggers wait because they are [flapping](#flapping). Shown only when there are any.
+- `damped`: alerts whose new alert or summary update waits because they are [flapping](#flapping). Shown only when there are any.
 - `store`: shown only when a plugin is allowed to page.
 - `api`: request latency over the last 200 requests, and requests and errors since the previous line.
 
@@ -355,9 +362,9 @@ With `options.structuredLogs`, each report is also logged as one JSON line for l
 17. **A plugin does not appear under Plugin Signals.** It appears only after it has written to the store and this plugin has restarted. Turn on PagerDuty support in the other plugin, restart Homebridge, then reopen the settings.
 18. **`ExperimentalWarning: SQLite is an experimental feature`.** Node 22 prints this once when the signal store opens. It is harmless.
 19. **`a second PagerDuty platform is configured`.** Remove the extra `PagerDuty` block from `config.json`.
-20. **`another homebridge-pagerduty instance (pid ...) is using this storage directory`.** The plugin is configured in two bridges. Remove it from one. If no other copy is running, the lock clears itself within 2 minutes.
+20. **`another homebridge-pagerduty instance (pid ...) is using this storage directory` or `took this storage directory's lock`.** The plugin is configured in two bridges, or in two containers that share one storage directory. Remove it from one. If no other copy is running, the lock clears itself within 5 minutes.
 21. **`... triggers in 10 min; holding new triggers`.** An automation or a sensor is turning the alert on and off. Fix the automation, or add a condition so it does not repeat.
-22. **`held until fixed (nothing is sent or removed)` for a `signals` entry.** Open the plugin settings and save them, or fix the named value in `config.json`. `true` and `false` must not be in quotes.
+22. **`held until fixed (nothing is sent or removed)` or `kept as it is until fixed` for a `signals` entry.** Open the plugin settings and save them, or fix the named value in `config.json`. `true` and `false` must not be in quotes.
 
 To check the whole path from a terminal, without Homebridge, see [`scripts/README.md`](../scripts/README.md).
 

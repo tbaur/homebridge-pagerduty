@@ -116,7 +116,12 @@ export declare class AlertController {
     private dampedKeys;
     /** When a damped target's count falls below the limit: its oldest counted trigger leaves the window. */
     private dampingEndsAt;
-    /** Warn once per spell of damping, and wake the sender when the first one ends. */
+    /**
+     * Warn once per spell of damping, and wake the sender when the first one
+     * ends. A spell lasts until the target's window clears, not until its held
+     * trigger goes away: a flapping alert closes and reopens within one spell,
+     * and must not warn each time.
+     */
     private noteDamping;
     private handleDeadlines;
     private scheduleDeadline;
@@ -140,6 +145,11 @@ export declare class AlertController {
     private pollSignals;
     private updateCatalog;
     private applySignalRows;
+    /**
+     * Switches a row change sets: every configured switch, plus a held switch
+     * that still has saved state, which keeps following its row as before.
+     */
+    private drivenSwitches;
     /** Name each plugin once whose `updated_at` had to be replaced by the clock. */
     private reportBadClocks;
     /**

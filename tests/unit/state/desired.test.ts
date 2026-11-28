@@ -63,7 +63,7 @@ describe('computeDesired', () => {
     })
     const plugins = [allowedPlugin('homebridge-example')]
 
-    const all = computeDesired(resolvedConfig({ alerts: [], signalPlugins: plugins, heldSignals: { all: true, plugins: [], signals: [] } }), state)
+    const all = computeDesired(resolvedConfig({ alerts: [], signalPlugins: plugins, heldSignals: { all: true, plugins: [], switches: { plugins: [], signals: [] } } }), state)
     expect([...all.values()].map((target) => [target.key, target.held])).toEqual([
       ['signal:homebridge-example/door', true],
       ['signal:homebridge-example/window', true],
@@ -71,11 +71,31 @@ describe('computeDesired', () => {
     ])
 
     const one = computeDesired(resolvedConfig({
-      alerts: [], signalPlugins: plugins, heldSignals: { all: false, plugins: ['homebridge-other'], signals: ['homebridge-example/door'] },
+      alerts: [], signalPlugins: plugins, heldSignals: { all: false, plugins: ['homebridge-other'], switches: { plugins: [], signals: [] } },
     }), state)
-    expect(one.get('signal:homebridge-example/door')!.held).toBe(true)
     expect(one.get('signal:homebridge-other/leak')!.held).toBe(true)
+    expect(one.get('signal:homebridge-example/door')!.held).toBe(false)
     expect(one.get('signal:homebridge-example/window')).toBeUndefined()
+  })
+
+  it('pages a signal whose switch is held, following its saved switch when it had one and its row when not', () => {
+    const state = stateWith({
+      rowsSeen: {
+        'homebridge-example/door': { active: false, severity: 'warning', summary: 'Door open', changedAt: 3 },
+        'homebridge-example/window': { active: true, severity: 'warning', summary: 'Window open', changedAt: 3 },
+      },
+      switches: { 'homebridge-example/door': { on: true, changedAt: 5 } },
+    })
+    const config = resolvedConfig({
+      alerts: [],
+      signalPlugins: [allowedPlugin('homebridge-example')],
+      heldSignals: { all: false, plugins: [], switches: { plugins: ['homebridge-example'], signals: [] } },
+    })
+
+    const desired = computeDesired(config, state)
+
+    expect(desired.get('signal:homebridge-example/door')).toEqual(expect.objectContaining({ held: false, open: true, changedAt: 5 }))
+    expect(desired.get('signal:homebridge-example/window')).toEqual(expect.objectContaining({ held: false, open: true }))
   })
 
   it('makes a row from an allowed plugin a target, using the plugin severity and text by default', () => {

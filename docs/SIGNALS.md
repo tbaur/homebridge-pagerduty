@@ -55,8 +55,8 @@ A signal that an allowed plugin starts writing after you saved the settings page
 - While a signal is active, its PagerDuty alert is open. When it clears, the alert resolves. A new summary or severity while it stays active updates that alert. A write that changes only `updated_at` does not.
 - While the maintenance switch is on, new pages are held unless the signal has Page During Maintenance. If the signal is still active when maintenance ends, the page is sent then.
 - If you turn off Page for this signal, or uncheck Allow this plugin to page, anything it had open resolves.
-- If a signal pages 5 times in 10 minutes, its next pages wait until that slows down, and then its current state is sent. Resolves always go out. This stops one flapping condition from delaying everyone else's pages.
-- If a hand edit leaves a plugin's or a signal's settings unreadable, such as `"allow": "true"` in quotes, those signals are held: nothing they had open resolves, their switches stay, and nothing is sent for them until the setting is fixed. The log says which entry is held.
+- If a signal pages 5 times in 10 minutes, its next new page or title update waits until that slows down, and then its current state is sent. A higher severity and a resolve always go out at once. This stops one flapping condition from delaying everyone else's pages.
+- If a hand edit leaves a plugin's settings unreadable, such as `"allow": "true"` in quotes, its signals are held: nothing they had open resolves, their switches stay, and nothing is sent for them until the setting is fixed. If only one signal's settings are unreadable, that signal keeps paging, and only its switch is kept as it is. `null` counts as not set. The log names each entry.
 
 ### Signal switches
 
@@ -221,7 +221,7 @@ The first command opens an alert, and the second resolves it.
 - **Every 2 seconds,** it checks whether the file changed. It reads rows only when something did.
 - **It reads only rows from allowed plugins,** up to 1000, newest first. Rows from other plugins cannot crowd yours out of the read.
 - **It also reads the names and summaries of every plugin's signals,** for the settings screen. That text is only ever a field's starting value.
-- **Only a change to `active`, `severity` or `summary` sends anything.** A new `updated_at` on its own does not.
+- **Only a change to `active`, `severity` or `summary` sends anything.** A new `updated_at` on its own does not, and neither does a new `summary` once the user has set their own PagerDuty Message for that signal.
 - **A row that fails validation is ignored,** with a `debug` log line.
 - **A read error never resolves an alert.** If the file is missing, locked or damaged, the last rows read stay in force. The plugin logs a `warn` at most once an hour, and its delivery sensor opens after 5 minutes. A locked store is normal for a moment, so it logs its first `warn` only once it has been locked for 5 minutes.
 - **One bad row cannot stop the others.** A value too large for a JavaScript number, such as `updated_at` in nanoseconds, is read without failing the poll.

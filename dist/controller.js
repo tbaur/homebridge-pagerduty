@@ -122,7 +122,7 @@ class AlertController {
         (0, mutations_1.pruneSignals)(state, {
             allowed: this.allowed,
             switches: new Set(this.switches.keys()),
-            held: (refKey) => (0, config_1.isSignalHeld)(this.config, refKey),
+            held: (refKey) => (0, config_1.isSwitchHeld)(this.config, refKey),
         });
         this.forgetRemovedAlerts();
         if (state.maintenance.on && !this.config.maintenance.switch) {
@@ -239,12 +239,13 @@ class AlertController {
     reconcileNow() {
         const state = this.requireState();
         const now = this.now();
+        const damped = this.dampedKeys(now);
         const plan = (0, reconcile_1.reconcile)({
             desired: (0, desired_1.computeDesired)(this.config, state),
             delivered: state.delivered,
             rejected: state.rejected,
             maintenanceOn: state.maintenance.on,
-            damped: this.dampedKeys(now),
+            damped,
             hashContext: {
                 routingKeyFingerprint: state.routingKeyFingerprint ?? '',
                 region: this.config.region,
@@ -252,7 +253,7 @@ class AlertController {
             },
         });
         this.pruneRejections(plan);
-        this.noteDamping(plan, now);
+        this.noteDamping(plan, damped, now);
         this.health.observe(plan, now);
         if (this.sender.inOutage) {
             for (const action of plan.sendable) {
@@ -356,10 +357,15 @@ class AlertController {
         const times = this.recentTriggers.get(key) ?? [];
         return (times[times.length - settings_1.FLAP_MAX_TRIGGERS] ?? 0) + settings_1.FLAP_WINDOW_MS;
     }
-    /** Warn once per spell of damping, and wake the sender when the first one ends. */
-    noteDamping(plan, now) {
+    /**
+     * Warn once per spell of damping, and wake the sender when the first one
+     * ends. A spell lasts until the target's window clears, not until its held
+     * trigger goes away: a flapping alert closes and reopens within one spell,
+     * and must not warn each time.
+     */
+    noteDamping(plan, damped, now) {
         for (const key of this.dampedWarned) {
-            if (!plan.damped.includes(key)) {
+            if (!damped.has(key)) {
                 this.dampedWarned.delete(key);
             }
         }
@@ -538,7 +544,7 @@ class AlertController {
             rows: result.rows,
             complete: result.complete,
             allowed: this.allowed,
-            switches: new Set(this.switches.keys()),
+            switches: this.drivenSwitches(state),
             now: this.now(),
         });
         this.reportBadClocks(applied.timeOutOfRange);
@@ -554,6 +560,14 @@ class AlertController {
             this.scheduleDeadline();
             this.kick();
         }
+    }
+    /**
+     * Switches a row change sets: every configured switch, plus a held switch
+     * that still has saved state, which keeps following its row as before.
+     */
+    drivenSwitches(state) {
+        const held = Object.keys(state.switches).filter((refKey) => (0, config_1.isSwitchHeld)(this.config, refKey));
+        return new Set([...this.switches.keys(), ...held]);
     }
     /** Name each plugin once whose `updated_at` had to be replaced by the clock. */
     reportBadClocks(refKeys) {

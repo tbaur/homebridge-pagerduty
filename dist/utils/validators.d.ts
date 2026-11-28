@@ -60,8 +60,9 @@ export declare function homeKitName(value: string): string;
  * `Leak Critical`, within HomeKit's budget.
  *
  * A long prefix is cut short with no ellipsis, because HomeKit does not accept
- * `\u2026` in a name. The severity ends the name, so the cut needs no tidying
- * beyond dropping trailing spaces.
+ * `\u2026` in a name. The cut falls between characters, never inside one that
+ * takes two UTF-16 units, which would leave half a character that HomeKit
+ * rejects. The severity ends the name, so the cut needs no other tidying.
  */
 export declare function levelSwitchName(prefix: string, severity: Severity): string;
 /**

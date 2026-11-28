@@ -81,15 +81,25 @@ export const SIGNAL_STORE_FILE_NAME = 'signals.sqlite'
  */
 export const LOCK_FILE_NAME = 'instance.lock'
 
-/** How often the lock's owner refreshes it, and how often a waiting instance tries again. Policy. */
-export const LOCK_HEARTBEAT_MS = 30_000
+/**
+ * How often the lock's owner reads it to check that it still owns it, and how
+ * often a waiting instance tries again. Policy. A read writes nothing.
+ */
+export const LOCK_CHECK_MS = 30_000
 
 /**
- * A lock not refreshed for this long is stale and may be taken. Policy: four
- * missed heartbeats, so a busy event loop never loses it, and a crashed owner
- * whose pid was reused holds up the next start for two minutes at most.
+ * How often the lock's owner rewrites its heartbeat. Policy: every two
+ * minutes rather than every check, to spare SD cards a write every 30 seconds.
  */
-export const LOCK_STALE_MS = 120_000
+export const LOCK_REFRESH_MS = 120_000
+
+/**
+ * A lock not refreshed for this long is stale and may be taken. Policy: more
+ * than two missed refreshes, so a busy event loop never loses it. A crashed
+ * owner whose pid was reused, or an owner on another host, holds up the next
+ * start for five minutes at most.
+ */
+export const LOCK_STALE_MS = 300_000
 
 /** Owner-only: alert names and times are nobody else's business. */
 export const PRIVATE_FILE_MODE = 0o600
@@ -141,13 +151,13 @@ export const DELIVERY_HEALTH_TICK_MS = 5_000
 
 /**
  * Flap damping. Policy. An alert that has sent {@link FLAP_MAX_TRIGGERS}
- * triggers within {@link FLAP_WINDOW_MS} sends no more until the oldest of
- * them is that old. Then its current state goes out.
+ * triggers within {@link FLAP_WINDOW_MS} sends no new alert or summary update
+ * until the oldest of them is that old. Then its current state goes out.
  *
  * One flapping condition must not push the shared sender into PagerDuty's rate
  * limit, because that backoff delays every other page. Five triggers in ten
- * minutes has already told on-call that something is wrong. Resolves are
- * never held.
+ * minutes has already told on-call that something is wrong. Severity raises
+ * and resolves are never held: neither can flap, and each says something new.
  */
 export const FLAP_MAX_TRIGGERS = 5
 export const FLAP_WINDOW_MS = 10 * 60 * 1_000

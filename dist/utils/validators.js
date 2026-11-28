@@ -142,25 +142,32 @@ function isPlainObject(value) {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 const HELD = 'held until fixed (nothing is sent or removed)';
-/** Absent, or a boolean. Anything else is a typo that must not change behaviour. */
-function isOptionalBoolean(value) {
-    return value === undefined || typeof value === 'boolean';
+const SWITCH_KEPT = 'kept as it is until fixed';
+/** Absent, `null` or a boolean. `null` is how some tools write "not set". */
+function isBooleanOrUnset(value) {
+    return value === undefined || value === null || typeof value === 'boolean';
 }
 /**
  * `signals`: one entry per plugin, keyed by `pluginConfigKey`.
  *
  * Never fails the config: the settings screen for this section is built from
- * other plugins' data, and nothing in it may stop the user's own alerts.
+ * other plugins' data, and nothing in it may stop the user's own alerts. A
+ * mistake costs only what it must, because each fallback either drops a page
+ * or removes something:
  *
- * An entry that names a plugin or signal but cannot be read is held, the way
- * an alert entry is: unchecking a box would resolve live incidents and delete
- * switches, and a typo must not do that. Only a key that names nothing usable,
- * which no earlier start could have read either, is skipped.
+ * - The whole value, a plugin's entry, or its `allow` unreadable: held. It is
+ *   unknown whether the plugin may page, so nothing is sent or removed.
+ * - A plugin's `signals`, a signal's settings, or its `switch` unreadable: the
+ *   signal still pages with the defaults for what could not be read, and only
+ *   its switch is held, because unchecking the box would delete it.
+ * - `enabled` or `bypassMaintenance` unreadable: the default, with a warning.
+ * - A key that names nothing usable, which no earlier start could have read
+ *   either: skipped.
  */
 function validateSignalPlugins(value, warnings) {
     const held = (0, config_1.noHeldSignals)();
     const plugins = [];
-    if (value === undefined) {
+    if (value === undefined || value === null) {
         return { plugins, held };
     }
     if (!isPlainObject(value)) {
@@ -178,32 +185,27 @@ function validateSignalPlugins(value, warnings) {
         else if (plugins.length + held.plugins.length >= settings_1.MAX_SIGNAL_PLUGINS) {
             warnings.push(`signals: at most ${settings_1.MAX_SIGNAL_PLUGINS} plugins are read; ${plugin} skipped`);
         }
+        else if (!isPlainObject(entry)) {
+            warnings.push(`signals.${(0, schema_1.pluginConfigKey)(plugin)} is not an object; ${HELD}`);
+            held.plugins.push(plugin);
+        }
+        else if (!isBooleanOrUnset(entry.allow)) {
+            warnings.push(`signals.${(0, schema_1.pluginConfigKey)(plugin)}.allow is not true or false; ${HELD}`);
+            held.plugins.push(plugin);
+        }
         else {
-            const problem = signalPluginProblem(entry);
-            if (problem === undefined) {
-                plugins.push(validateSignalPlugin(plugin, entry, { warnings, held }));
-            }
-            else {
-                warnings.push(`signals.${(0, schema_1.pluginConfigKey)(plugin)} ${problem}; ${HELD}`);
-                held.plugins.push(plugin);
-            }
+            plugins.push(validateSignalPlugin(plugin, entry, { warnings, held }));
         }
     }
     return { plugins, held };
 }
-/** Why a plugin's entry cannot be read, or undefined when it can. */
-function signalPluginProblem(entry) {
-    if (!isPlainObject(entry)) {
-        return 'is not an object';
-    }
-    if (!isOptionalBoolean(entry.allow)) {
-        return 'has an allow that is not true or false';
-    }
-    return entry.signals === undefined || isPlainObject(entry.signals) ? undefined : 'has signals that is not an object';
-}
 function validateSignalPlugin(plugin, entry, context) {
     const { warnings, held } = context;
     const label = `signals.${(0, schema_1.pluginConfigKey)(plugin)}`;
+    if (entry.signals !== undefined && entry.signals !== null && !isPlainObject(entry.signals)) {
+        warnings.push(`${label}.signals is not an object; its signals page with the plugin's settings, and their switches are ${SWITCH_KEPT}`);
+        held.switches.plugins.push(plugin);
+    }
     const signals = [];
     let read = 0;
     for (const [name, settings] of Object.entries(isPlainObject(entry.signals) ? entry.signals : {})) {
@@ -213,38 +215,33 @@ function validateSignalPlugin(plugin, entry, context) {
         else if (read >= settings_1.MAX_SIGNALS_PER_PLUGIN) {
             warnings.push(`${label}: at most ${settings_1.MAX_SIGNALS_PER_PLUGIN} signals are read; ${name} skipped`);
         }
+        else if (!isPlainObject(settings)) {
+            read += 1;
+            warnings.push(`${label}.signals.${name} is not an object; it pages with the plugin's settings, and its switch is ${SWITCH_KEPT}`);
+            held.switches.signals.push((0, schema_1.signalRefKey)({ plugin, signal: name }));
+        }
         else {
             read += 1;
-            const problem = signalSettingsProblem(settings);
-            if (problem === undefined) {
-                signals.push(validateSignalSettings({ plugin, signal: name }, settings, warnings));
-            }
-            else {
-                warnings.push(`${label}.signals.${name} ${problem}; ${HELD}`);
-                held.signals.push((0, schema_1.signalRefKey)({ plugin, signal: name }));
-            }
+            signals.push(validateSignalSettings({ plugin, signal: name }, settings, context));
         }
     }
     return { plugin, allow: entry.allow === true, signals };
 }
-/** Why a signal's settings cannot be read, or undefined when they can. */
-function signalSettingsProblem(settings) {
-    if (!isPlainObject(settings)) {
-        return 'is not an object';
-    }
-    const notBoolean = ['enabled', 'switch', 'bypassMaintenance'].filter((field) => !isOptionalBoolean(settings[field]));
-    return notBoolean.length === 0 ? undefined : `has ${notBoolean.join(', ')} that is not true or false`;
-}
-function validateSignalSettings(ref, settings, warnings) {
+function validateSignalSettings(ref, settings, context) {
+    const { warnings, held } = context;
     const label = `signals.${(0, schema_1.pluginConfigKey)(ref.plugin)}.signals.${ref.signal}`;
     const summary = validateSummaryOverride(settings.summary, `${label}.summary`, warnings);
     const severity = validateSeverityOverride(settings.severity, `${label}.severity`, warnings);
+    if (!isBooleanOrUnset(settings.switch)) {
+        warnings.push(`${label}.switch is not true or false; the signal still pages, and its switch is ${SWITCH_KEPT}`);
+        held.switches.signals.push((0, schema_1.signalRefKey)(ref));
+    }
     return {
         ...ref,
-        enabled: settings.enabled !== false,
+        enabled: booleanSetting({ value: settings.enabled, label: `${label}.enabled`, fallback: true, warnings }),
         ...(summary === undefined ? {} : { summary }),
         ...(severity === undefined ? {} : { severity }),
-        bypassMaintenance: settings.bypassMaintenance === true,
+        bypassMaintenance: booleanSetting({ value: settings.bypassMaintenance, label: `${label}.bypassMaintenance`, fallback: false, warnings }),
         switch: settings.switch === true,
         switchName: validateAccessoryName({
             value: settings.switchName,
@@ -253,6 +250,17 @@ function validateSignalSettings(ref, settings, warnings) {
             warnings,
         }),
     };
+}
+/** A checkbox. Unset or `null` is the default; anything else that is not a boolean is too, with a warning. */
+function booleanSetting(input) {
+    const { value, label, fallback, warnings } = input;
+    if (typeof value === 'boolean') {
+        return value;
+    }
+    if (value !== undefined && value !== null) {
+        warnings.push(`${label} is not true or false; using ${String(fallback)}`);
+    }
+    return fallback;
 }
 /** Blank keeps the plugin's text. A bad value does too, with a warning. */
 function validateSummaryOverride(value, label, warnings) {
@@ -456,8 +464,9 @@ function validateLevels(value, prefix, problems) {
  * `Leak Critical`, within HomeKit's budget.
  *
  * A long prefix is cut short with no ellipsis, because HomeKit does not accept
- * `\u2026` in a name. The severity ends the name, so the cut needs no tidying
- * beyond dropping trailing spaces.
+ * `\u2026` in a name. The cut falls between characters, never inside one that
+ * takes two UTF-16 units, which would leave half a character that HomeKit
+ * rejects. The severity ends the name, so the cut needs no other tidying.
  */
 function levelSwitchName(prefix, severity) {
     const suffix = `${severity[0]?.toUpperCase() ?? ''}${severity.slice(1)}`;
@@ -465,7 +474,18 @@ function levelSwitchName(prefix, severity) {
     if (combined.length <= settings_1.MAX_NAME_LENGTH) {
         return combined;
     }
-    return `${prefix.slice(0, settings_1.MAX_NAME_LENGTH - suffix.length - 1).trimEnd()} ${suffix}`;
+    return `${cutToLength(prefix, settings_1.MAX_NAME_LENGTH - suffix.length - 1).trimEnd()} ${suffix}`;
+}
+/** The longest start of `text` that fits in `max` UTF-16 units, cut between code points. */
+function cutToLength(text, max) {
+    let cut = '';
+    for (const character of text) {
+        if (cut.length + character.length > max) {
+            break;
+        }
+        cut += character;
+    }
+    return cut;
 }
 function validateMinutes(value, problems) {
     if (value === undefined) {

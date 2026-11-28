@@ -116,7 +116,7 @@ describe('DiagnosticsCollector', () => {
   it('echoes the values in effect, not the values typed', () => {
     const subject = new DiagnosticsCollector({
       pluginVersion: '1',
-      config: resolvedConfig({ heldSignals: { all: false, plugins: ['homebridge-x'], signals: [] } }),
+      config: resolvedConfig({ heldSignals: { all: false, plugins: [], switches: { plugins: [], signals: ['homebridge-x/door'] } } }),
     })
 
     expect(subject.snapshot('x', HEALTHY).config).toEqual(expect.objectContaining({ diagnosticsInterval: 0, signalsHeld: true }))

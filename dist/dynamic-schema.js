@@ -53,7 +53,7 @@ const SEVERITY_BEFORE_PLUGIN_WRITES = 'critical';
 function buildDynamicSchema(input) {
     const schema = structuredClone(input.baseSchema);
     delete schema.dynamicSchemaVersion;
-    const plugins = collectPlugins(input.catalog, input.signalPlugins);
+    const plugins = collectPlugins(input.catalog, input.signalPlugins, input.held);
     const properties = schema.schema.properties;
     properties.signals = {
         title: exports.PLUGIN_SIGNALS_TITLE,
@@ -70,10 +70,20 @@ function buildDynamicSchema(input) {
  * Plugins in config come first, so the cap never hides settings the user has
  * saved. Then plugins that write signals, in name order.
  */
-function collectPlugins(catalog, configured) {
+function collectPlugins(catalog, configured, held) {
     const byPlugin = new Map();
     for (const entry of configured) {
         byPlugin.set(entry.plugin, new Map(entry.signals.map((signal) => [signal.signal, { override: signal.severity }])));
+    }
+    for (const plugin of held?.plugins ?? []) {
+        byPlugin.set(plugin, byPlugin.get(plugin) ?? new Map());
+    }
+    for (const refKey of held?.switches.signals ?? []) {
+        const slash = refKey.lastIndexOf('/');
+        const signals = byPlugin.get(refKey.slice(0, slash));
+        if (signals !== undefined && !signals.has(refKey.slice(slash + 1))) {
+            signals.set(refKey.slice(slash + 1), {});
+        }
     }
     for (const entry of [...catalog].sort(compareEntries)) {
         const signals = signalsFor(byPlugin, entry.plugin);

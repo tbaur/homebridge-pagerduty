@@ -136,6 +136,17 @@ async function settle(): Promise<void> {
   }
 }
 
+/**
+ * Wait until a condition holds, yielding to I/O between checks. Background
+ * work here is real disk I/O, so no fixed number of turns is enough on a busy
+ * runner; Jest's test timeout bounds the wait.
+ */
+async function waitFor(condition: () => boolean): Promise<void> {
+  while (!condition()) {
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+}
+
 /** A file the platform writes in the background, once it exists. Fails after two seconds. */
 async function readWhenWritten(path: string): Promise<string> {
   for (let attempt = 0; attempt < 200 && !existsSync(path); attempt += 1) {
@@ -415,35 +426,70 @@ describe('when configured', () => {
 
       await fake.shutdown()
       // The lock goes last, after the settings screen's final write.
-      for (let attempt = 0; attempt < 1_000 && existsSync(lockPath); attempt += 1) {
-        await new Promise((resolve) => setImmediate(resolve))
-      }
+      await waitFor(() => !existsSync(lockPath))
       expect(existsSync(lockPath)).toBe(false)
     } finally {
       jest.useRealTimers()
     }
   })
 
-  it('says once when another instance takes the lock, and keeps going when the heartbeat fails', async () => {
+  it('steps back when another instance takes the lock, and starts again once it is gone', async () => {
     jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate', 'clearImmediate'] })
+    const stops = jest.spyOn(AlertController.prototype, 'stop')
     try {
       const lockPath = join(dir, 'homebridge-pagerduty', 'instance.lock')
       const { fake, log } = create(config())
       fake.launch()
+      const leak = fake.registered[0]!
+      expect(onOf(leak).read()).toBe(false)
 
       writeFileSync(lockPath, JSON.stringify({ pid: process.ppid, heartbeatAt: Date.now() }))
-      jest.advanceTimersByTime(60_000)
+      jest.advanceTimersByTime(30_000)
+      // Stepping back waits for the final state write.
+      await waitFor(() => log.calls.some((line) => line.endsWith('cached accessory(ies) inactive')))
       expect(log.calls.filter((line) => line.startsWith('error'))).toEqual([
         `error another homebridge-pagerduty instance (pid ${process.ppid}) took this storage directory's lock. `
-        + 'Two instances overwrite each other\'s state; stop one of them',
+        + 'This one stops sending and waits, so the two do not overwrite each other\'s state',
       ])
+      expect(stops).toHaveBeenCalledTimes(1)
+      expect(() => onOf(leak).read()).toThrow(FakeHapStatusError)
 
+      rmSync(lockPath)
+      jest.advanceTimersByTime(30_000)
+      expect(log.calls).toContain('info the other instance is gone; starting')
+      expect(log.calls.at(-1)).toBe('info Platform ready')
+      expect(onOf(leak).read()).toBe(false)
+      await fake.shutdown()
+    } finally {
+      stops.mockRestore()
+      jest.useRealTimers()
+    }
+  })
+
+  it('keeps going when a heartbeat cannot read the lock, and keeps waiting when a retry cannot', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate', 'clearImmediate'] })
+    try {
+      const lockPath = join(dir, 'homebridge-pagerduty', 'instance.lock')
+      const running = create(config())
+      running.fake.launch()
       rmSync(lockPath)
       mkdirSync(lockPath)
       jest.advanceTimersByTime(30_000)
-      expect(log.calls.some((line) => line.startsWith('debug instance lock heartbeat failed'))).toBe(true)
+      expect(running.log.calls.some((line) => line.startsWith('debug instance lock heartbeat failed'))).toBe(true)
+      expect(running.log.calls.filter((line) => line.startsWith('error'))).toEqual([])
+      await running.fake.shutdown()
+
       rmSync(lockPath, { recursive: true })
-      await fake.shutdown()
+      writeFileSync(lockPath, JSON.stringify({ pid: process.ppid, heartbeatAt: Date.now() }))
+      const waiting = create(config())
+      waiting.fake.launch()
+      rmSync(lockPath)
+      mkdirSync(lockPath)
+      jest.advanceTimersByTime(30_000)
+      expect(waiting.log.calls.some((line) => line.startsWith('debug instance lock could not be checked'))).toBe(true)
+      expect(waiting.log.calls).not.toContain('info Platform ready')
+      rmSync(lockPath, { recursive: true })
+      await waiting.fake.shutdown()
     } finally {
       jest.useRealTimers()
     }

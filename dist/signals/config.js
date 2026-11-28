@@ -10,6 +10,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.noHeldSignals = noHeldSignals;
 exports.isSignalHeld = isSignalHeld;
+exports.isSwitchHeld = isSwitchHeld;
 exports.allowedPlugins = allowedPlugins;
 exports.signalSettings = signalSettings;
 exports.requestedSignalSwitches = requestedSignalSwitches;
@@ -18,15 +19,27 @@ const settings_1 = require("../settings");
 const schema_1 = require("./schema");
 /** Nothing held. */
 function noHeldSignals() {
-    return { all: false, plugins: [], signals: [] };
+    return { all: false, plugins: [], switches: { plugins: [], signals: [] } };
+}
+function pluginOf(refKey) {
+    return refKey.slice(0, refKey.lastIndexOf('/'));
 }
 /**
- * True when a signal's settings are held for an invalid entry, by
- * `<plugin>/<signal>`. Nothing is sent or removed for a held signal.
+ * True when a signal is held for an invalid entry, by `<plugin>/<signal>`:
+ * whether its plugin may page is unknown, so nothing is sent or removed.
  */
 function isSignalHeld(config, refKey) {
     const held = config.heldSignals;
-    return held.all || held.signals.includes(refKey) || held.plugins.includes(refKey.slice(0, refKey.lastIndexOf('/')));
+    return held.all || held.plugins.includes(pluginOf(refKey));
+}
+/**
+ * True when a signal's switch is kept as it was, by `<plugin>/<signal>`. Its
+ * accessory stays, answering No Response, and a signal that had a switch keeps
+ * following it. Every held signal's switch is held too.
+ */
+function isSwitchHeld(config, refKey) {
+    const { switches } = config.heldSignals;
+    return isSignalHeld(config, refKey) || switches.signals.includes(refKey) || switches.plugins.includes(pluginOf(refKey));
 }
 /** The plugins allowed to page. */
 function allowedPlugins(config) {

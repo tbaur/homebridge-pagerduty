@@ -22,8 +22,10 @@
  *   PagerDuty never lowers an alert, and the plugin does not pretend it can.
  * - A held (invalid) config entry: nothing, in either direction.
  * - An action whose hash matches an outstanding rejection: not resent.
- * - A trigger for a target that is flapping (see `damped`): held until the
- *   flapping stops counting. Resolves are never held.
+ * - A new alert or a summary update for a target that is flapping (see
+ *   `damped`): held until the flapping stops counting. A severity raise is
+ *   not held, because it cannot flap (lowering sends nothing) and it is the
+ *   page that tells on-call it got worse. Resolves are never held.
  *
  * Send order: resolves, then new alerts and severity raises, then summary
  * updates, each group by key. A summary update tells on-call nothing new, so
@@ -74,7 +76,7 @@ function reconcile(input) {
         else if (input.maintenanceOn && target?.bypassMaintenance !== true) {
             plan.heldByMaintenance.push(key);
         }
-        else if (input.damped.has(key)) {
+        else if (input.damped.has(key) && !isRaise(action, input.delivered[key])) {
             plan.damped.push(key);
         }
         else {
@@ -83,6 +85,11 @@ function reconcile(input) {
     }
     plan.sendable = [...resolves, ...pages, ...updates];
     return plan;
+}
+/** A trigger that raises the severity of an alert already open under the same key. */
+function isRaise(action, delivered) {
+    return delivered !== undefined && delivered.dedupKey === action.dedupKey
+        && (0, types_1.severityRank)(action.severity) > (0, types_1.severityRank)(delivered.severity);
 }
 /** A trigger that only changes the title of an alert already open at that severity. */
 function isSummaryUpdate(action, delivered) {

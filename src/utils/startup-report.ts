@@ -58,8 +58,11 @@ export function formatStartupReport(input: StartupReportInput): string[] {
   for (const plugin of config.heldSignals.plugins) {
     lines.push(`Signals from ${plugin} held until its entry is fixed; nothing is sent or removed for it`)
   }
-  for (const refKey of config.heldSignals.signals) {
-    lines.push(`Signal ${refKey} held until its entry is fixed; nothing is sent or removed for it`)
+  for (const plugin of config.heldSignals.switches.plugins) {
+    lines.push(`Signal switches of ${plugin} kept as they are until its signals entry is fixed; its signals still page`)
+  }
+  for (const refKey of config.heldSignals.switches.signals) {
+    lines.push(`Signal switch of ${refKey} kept as it is until its entry is fixed; the signal still pages`)
   }
   if (input.catalog !== undefined) {
     for (const [plugin, written] of signalsByPlugin(input.catalog, config)) {

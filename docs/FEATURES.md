@@ -25,7 +25,7 @@ What the plugin does, and what it does not do.
 - ✅ Current state sent after an outage, never a backlog
 - ✅ Rejected events not resent in a loop, and a `4xx` that PagerDuty does not send retried rather than dropped
 - ✅ Backoff of minutes on rate limits, with `Retry-After` honored
-- ✅ Flap damping: an alert that pages 5 times in 10 minutes waits, so it cannot rate-limit everyone else's pages
+- ✅ Flap damping: an alert that pages 5 times in 10 minutes waits, so it cannot rate-limit everyone else's pages, while a severity raise still goes out
 - ✅ New pages sent before summary updates
 - ✅ Invalid alert entries and unreadable signal settings held, not removed
 - ✅ One instance per install, enforced by a lock file

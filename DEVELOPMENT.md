@@ -29,15 +29,15 @@ PagerDuty facts live in [docs/EVENTS-API.md](docs/EVENTS-API.md), and the signal
 Break one of these and someone does not get paged, gets paged for nothing, or loses their tiles.
 
 - **A trigger is never lost silently.** It is delivered, or rejected with a `warn` and an open delivery sensor, or held by maintenance with an `info` line, or held for flapping with a `warn` and sent once the flapping stops counting.
-- **Resolves are never held.** Maintenance and flap damping hold triggers and raises only.
+- **Resolves are never held.** Maintenance holds triggers and raises. Flap damping holds new alerts and summary updates, never a raise.
 - **Delivered state is written only after a `2xx`.**
 - **What is recorded on `2xx` is what was sent,** not the desired state at the moment the response arrives. A raise made while a request was in flight is still a gap.
 - **A read error is never a clear.** That applies to the signal store and to the state file. When state has to start empty after corruption, every desired-closed key gets a `resolve`. Any other read error disables the platform.
-- **An invalid config entry is held, not removed.** Only an `id` that is absent from config is a removal. The same goes for `signals`: an entry that names a plugin or signal but cannot be read is held, and only a key that names nothing usable is skipped.
+- **An invalid config entry is held, not removed.** Only an `id` that is absent from config is a removal. The same goes for `signals`, as narrowly as possible: an entry that leaves unknown whether a plugin may page is held, an unreadable signal setting keeps paging with its default and only holds its switch, `null` counts as not set, and only a key that names nothing usable is skipped. The settings screen keeps a section for every held entry.
 - **The routing key never reaches a log.** Not its value, its length or a prefix. The state file holds only its fingerprint. `src/utils/redact.ts` redacts by shape, so a PagerDuty error that echoes the key is still covered. Adding a log line near the key means re-reading that file first.
 - **Identity is never a name.** An alert switch is its alert id plus severity, and a signal switch is its package name plus signal name. Adopt a cached accessory that matches; never replace it.
 - **Bad config disables the platform. It does not unregister anything.** A usable config unregisters an alert switch when its alert `id` is removed, and a signal switch when its box is unchecked, its signal is muted, its plugin is no longer allowed, or it falls past the 20-switch cap.
-- **One instance per storage directory.** The platform holds `instance.lock` before it touches state. A wrong "held" may only delay a start, never stop one for good, so a stale heartbeat always lets the next start in.
+- **One instance per storage directory.** The platform holds `instance.lock` before it touches state. The file is created with a hard link so two starts cannot both create it, and an instance that finds another owner in it on a check stops sending and waits. A wrong "held" may only delay a start, never stop one for good, so a stale heartbeat always lets the next start in. A pid is compared only on its own host.
 - **HomeKit writes never wait on PagerDuty.** A write updates state, persists, wakes the sender and returns.
 - **The plugin never sends a lower severity for an open alert.**
 - **The signal schema text is an interface.** `SIGNAL_SCHEMA_SQL`, `docs/SIGNALS.md`, `docs/SIGNALS-AGENT.md` and `scripts/reference-writer.js` must match character for character, and tests check all of them. See [Signal store interface](#signal-store-interface) before changing anything that a writer sees.
