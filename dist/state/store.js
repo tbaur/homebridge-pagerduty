@@ -290,28 +290,33 @@ function parseState(raw) {
     catch {
         return undefined;
     }
-    if (!isRecord(parsed) || parsed.version !== model_1.STATE_VERSION) {
-        return undefined;
+    if (isRecord(parsed)) {
+        // Files written before signal switches existed have no `switches`.
+        parsed.switches ??= {};
     }
-    // Files written before signal switches existed have no `switches`.
-    parsed.switches ??= {};
-    const { routingKeyFingerprint: fingerprint, maintenance } = parsed;
+    return isPersistedState(parsed) ? parsed : undefined;
+}
+/** Every field of a state this version reads, checked. */
+function isPersistedState(value) {
+    if (!isRecord(value) || value.version !== model_1.STATE_VERSION) {
+        return false;
+    }
+    const { routingKeyFingerprint: fingerprint, maintenance } = value;
     const isLevelState = (entry) => typeof entry.on === 'boolean' && isTime(entry.changedAt);
-    const valid = (fingerprint === null || typeof fingerprint === 'string')
+    return (fingerprint === null || typeof fingerprint === 'string')
         && isRecord(maintenance)
         && typeof maintenance.on === 'boolean'
         && isTimeOrNull(maintenance.since)
         && isTimeOrNull(maintenance.until)
-        && everyValue(parsed.levels, isLevelState)
-        && everyValue(parsed.switches, isLevelState)
-        && everyValue(parsed.alerts, (entry) => isTimeOrNull(entry.resolveAt))
-        && everyValue(parsed.rowsSeen, (entry) => typeof entry.active === 'boolean'
+        && everyValue(value.levels, isLevelState)
+        && everyValue(value.switches, isLevelState)
+        && everyValue(value.alerts, (entry) => isTimeOrNull(entry.resolveAt))
+        && everyValue(value.rowsSeen, (entry) => typeof entry.active === 'boolean'
             && (0, types_1.isSeverity)(entry.severity) && typeof entry.summary === 'string' && isTime(entry.changedAt))
-        && everyValue(parsed.delivered, (entry) => typeof entry.dedupKey === 'string'
+        && everyValue(value.delivered, (entry) => typeof entry.dedupKey === 'string'
             && (0, types_1.isSeverity)(entry.severity) && isTime(entry.openedAt)
             && (entry.summary === undefined || typeof entry.summary === 'string')
             && (entry.swept === undefined || entry.swept === true))
-        && everyValue(parsed.rejected, (entry) => typeof entry.desiredHash === 'string'
+        && everyValue(value.rejected, (entry) => typeof entry.desiredHash === 'string'
             && isTime(entry.at) && typeof entry.reason === 'string');
-    return valid ? parsed : undefined;
 }

@@ -300,4 +300,21 @@ describe('DynamicSchemaWriter', () => {
     await expect(writer.write({ catalog: [], signalPlugins: [] })).resolves.toBeUndefined()
     expect(log.lines('warn')).toEqual(['could not update the settings screen (missing schema); Plugin Signals may be out of date'])
   })
+
+  it('names a base schema with no properties rather than failing on a cast', async () => {
+    const log = fakeLogger()
+    const writer = new DynamicSchemaWriter({ storageDir: dir, log, readBaseSchema: () => ({ schema: {} }) })
+
+    await writer.write({ catalog: [], signalPlugins: [] })
+
+    expect(log.lines('warn')).toEqual([
+      'could not update the settings screen (config.schema.json has no schema.properties); Plugin Signals may be out of date',
+    ])
+  })
+
+  it('writes a screen when the base schema has no layout', () => {
+    const { layout: _layout, ...withoutLayout } = BASE
+
+    expect(buildDynamicSchema({ baseSchema: withoutLayout, catalog: [], signalPlugins: [] })).not.toHaveProperty('layout')
+  })
 })
