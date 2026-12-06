@@ -34,6 +34,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.InstanceLock = void 0;
 exports.isProcessAlive = isProcessAlive;
+const node_crypto_1 = require("node:crypto");
 const node_fs_1 = require("node:fs");
 const node_os_1 = require("node:os");
 const node_path_1 = require("node:path");
@@ -41,6 +42,8 @@ const settings_1 = require("../settings");
 const errors_1 = require("../utils/errors");
 /** Attempts at creating the file before giving up on a file that keeps changing. */
 const MAX_ACQUIRE_ATTEMPTS = 3;
+/** Longest host name kept in a temporary file's name, so the name stays within file system limits. */
+const MAX_TEMP_HOST_LENGTH = 64;
 /** True while a process with this pid exists, including one owned by another user. */
 function isProcessAlive(pid) {
     try {
@@ -68,6 +71,10 @@ class InstanceLock {
         this.host = options.host ?? (0, node_os_1.hostname)();
         this.now = options.now ?? Date.now;
         this.isAlive = options.isAlive ?? isProcessAlive;
+    }
+    /** True from a successful {@link acquire} until {@link release}, or until a heartbeat finds another owner. */
+    get isHeld() {
+        return this.held;
     }
     /** Take the lock unless a live, recent owner has it. Throws only on a file system error. */
     acquire() {
@@ -207,8 +214,15 @@ class InstanceLock {
             throw error;
         }
     }
+    /**
+     * A new name for every write. Containers that share the directory often run
+     * the plugin under the same pid, and with a shared name one would link or
+     * rename the other's file and both would think they hold the lock. The host
+     * and pid only tell a reader whose leftover file it is.
+     */
     tempPath() {
-        return `${this.path}.${this.pid}.tmp`;
+        const host = this.host.replace(/[^A-Za-z0-9.-]/g, '_').slice(0, MAX_TEMP_HOST_LENGTH);
+        return `${this.path}.${host}.${this.pid}.${(0, node_crypto_1.randomUUID)()}.tmp`;
     }
 }
 exports.InstanceLock = InstanceLock;
