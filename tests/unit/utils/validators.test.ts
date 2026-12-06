@@ -316,19 +316,17 @@ describe('validateConfig: plugin signals', () => {
     ])
   })
 
-  it('caps the number of plugins and of signals per plugin', () => {
+  it('reads every plugin and signal in config, however many, so none is dropped and none resolves', () => {
     const plugins: Record<string, SignalPluginConfig> = Object.fromEntries(Array.from({ length: 21 }, (_unused, index) => [`homebridge-p${index}`, { allow: true }]))
-    const signals = Object.fromEntries(Array.from({ length: 51 }, (_unused, index) => [`s${index}`, {}]))
+    const signals = Object.fromEntries(Array.from({ length: 51 }, (_unused, index) => [`s${index}`, { enabled: index !== 50 }]))
     plugins['homebridge-p0'] = { allow: true, signals }
 
     const result = validateConfig(base({ signals: plugins }))
 
-    expect(result.config?.signalPlugins).toHaveLength(20)
-    expect(result.config?.signalPlugins[0]!.signals).toHaveLength(50)
-    expect(result.warnings).toEqual([
-      'signals.homebridge-p0: at most 50 signals are read; s50 skipped',
-      'signals: at most 20 plugins are read; homebridge-p20 skipped',
-    ])
+    expect(result.config?.signalPlugins).toHaveLength(21)
+    expect(result.config?.signalPlugins[0]!.signals).toHaveLength(51)
+    expect(result.config?.signalPlugins[0]!.signals[50]).toEqual(expect.objectContaining({ signal: 's50', enabled: false }))
+    expect(result.warnings).toEqual([])
   })
 })
 
@@ -355,11 +353,20 @@ describe('validateConfig: alerts', () => {
     ])
   })
 
-  it('makes alerts a fatal error when it is not a list or is too long', () => {
+  it('makes alerts a fatal error when it is not a list', () => {
     expect(validateConfig(base({ alerts: {} })).errors).toEqual(['alerts must be a list'])
+  })
 
-    const many = Array.from({ length: 31 }, (_unused, index) => ({ id: `a${index}`, name: 'n', summary: 's', levels: [{ severity: 'info' }] }))
-    expect(validateConfig(base({ alerts: many })).errors).toEqual(['at most 30 alerts are supported; found 31'])
+  it('holds alerts beyond the limit, so the others keep paging and nothing is removed', () => {
+    const many = Array.from({ length: 32 }, (_unused, index) => ({ id: `a${index}`, name: 'n', summary: 's', levels: [{ severity: 'info' }] }))
+    const result = validateConfig(base({ alerts: many }))
+
+    expect(result.status).toBe('ok')
+    expect(result.config?.alerts).toHaveLength(30)
+    expect(result.config?.heldAlertIds).toEqual(['a30', 'a31'])
+    expect(result.warnings).toEqual([
+      'at most 30 alerts page; a30 and a31 are held until the list is shorter (nothing is sent or removed)',
+    ])
   })
 
   it('skips an entry with no usable id, and a non-object', () => {

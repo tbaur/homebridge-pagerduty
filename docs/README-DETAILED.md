@@ -134,7 +134,7 @@ Files written: everything goes in one `homebridge-pagerduty` directory inside th
 | `routingKey` | | Events API v2 integration key, 32 letters and digits. Without it the plugin logs one line and starts nothing |
 | `region` | `us` | `us` or `eu` |
 | `source` | `homebridge` | Sent as the event source and used as the first part of every alert's key. 1–32 letters, digits, dot, underscore or hyphen. Two installs that share one integration key must use different values, or their alerts merge. Changing it pages again for each open alert |
-| `alerts` | `[]` | Up to 30 alerts. See [`alerts[]` entries](#alerts-entries) |
+| `alerts` | `[]` | Up to 30 alerts page. Any beyond that are held, like an invalid entry. See [`alerts[]` entries](#alerts-entries) |
 | `maintenance.switch` | `false` | Add the maintenance switch |
 | `maintenance.name` | `PagerDuty Maintenance` | The maintenance switch's name in HomeKit, up to 64 characters. See [HomeKit names](#homekit-names) |
 | `maintenance.maxMinutes` | `240` | Maintenance turns itself off after this long, 15–10080 |
@@ -257,7 +257,7 @@ HomeKit accepts a name that starts and ends with a letter or digit and holds onl
 ### How a bad config is handled
 
 - **No `routingKey`:** one `info` line, nothing started, cached accessories kept.
-- **A config that cannot be used** (a malformed key, a `source` that is set but invalid, more than 30 alerts): the reasons are logged at `error`, the platform stops, and cached accessories are kept. They show No Response until it is fixed. A guessed `source` could merge your alerts with another install's, so an invalid one is not replaced.
+- **A config that cannot be used** (a malformed key, a `source` that is set but invalid, `alerts` that is not a list): the reasons are logged at `error`, the platform stops, and cached accessories are kept. They show No Response until it is fixed. A guessed `source` could merge your alerts with another install's, so an invalid one is not replaced.
 - **A blank or `null` `source`:** `homebridge` is used, with a `warn`. If you had set a different `source`, each open alert pages again under the new one. If another install that shares the integration key also uses `homebridge`, the alerts of the two installs merge, so set `source` on each.
 - **One bad alert entry with a usable `id`:** that alert is held (see [Reliability in detail](#reliability-in-detail)), with a `warn` that names the problem.
 - **An entry with no usable `id`:** skipped with a `warn`.

@@ -36,9 +36,7 @@ import {
   MAX_MAINTENANCE_MAX_MINUTES,
   MAX_NAME_LENGTH,
   MAX_RESOLVE_AFTER_MINUTES,
-  MAX_SIGNAL_PLUGINS,
   MAX_SIGNAL_SWITCHES,
-  MAX_SIGNALS_PER_PLUGIN,
   MAX_SUMMARY_LENGTH,
   MIN_DIAGNOSTICS_INTERVAL_SEC,
   MIN_MAINTENANCE_MAX_MINUTES,
@@ -259,8 +257,6 @@ function validateSignalPlugins(value: unknown, warnings: string[]): SignalSettin
       warnings.push(`signals: ${forLog(key)} is not a package name; skipped`)
     } else if (plugins.some((existing) => existing.plugin === plugin) || held.plugins.includes(plugin)) {
       warnings.push(`signals: ${plugin} appears twice; the second entry is skipped`)
-    } else if (plugins.length + held.plugins.length >= MAX_SIGNAL_PLUGINS) {
-      warnings.push(`signals: at most ${MAX_SIGNAL_PLUGINS} plugins are read; ${plugin} skipped`)
     } else if (!isPlainObject(entry)) {
       warnings.push(`signals.${pluginConfigKey(plugin)} is not an object; ${HELD}`)
       held.plugins.push(plugin)
@@ -286,18 +282,13 @@ function validateSignalPlugin(
     held.switches.plugins.push(plugin)
   }
   const signals: ResolvedSignal[] = []
-  let read = 0
   for (const [name, settings] of Object.entries(isPlainObject(entry.signals) ? entry.signals : {})) {
     if (!isValidSignalName(name)) {
       warnings.push(`${label}: ${forLog(name)} is not a signal name; skipped`)
-    } else if (read >= MAX_SIGNALS_PER_PLUGIN) {
-      warnings.push(`${label}: at most ${MAX_SIGNALS_PER_PLUGIN} signals are read; ${name} skipped`)
     } else if (!isPlainObject(settings)) {
-      read += 1
       warnings.push(`${label}.signals.${name} is not an object; it pages with the plugin's settings, and its switch is ${SWITCH_KEPT}`)
       held.switches.signals.push(signalRefKey({ plugin, signal: name }))
     } else {
-      read += 1
       signals.push(validateSignalSettings({ plugin, signal: name }, settings, context))
     }
   }
@@ -387,11 +378,8 @@ function validateAlerts(
     errors.push('alerts must be a list')
     return { alerts, heldAlertIds }
   }
-  if (value.length > MAX_ALERTS) {
-    errors.push(`at most ${MAX_ALERTS} alerts are supported; found ${value.length}`)
-    return { alerts, heldAlertIds }
-  }
   const seen = new Set<string>()
+  const overLimit: string[] = []
   value.forEach((entry: unknown, index) => {
     const outcome = validateAlert(entry, index, warnings)
     if (outcome.kind === 'skip') {
@@ -403,12 +391,21 @@ function validateAlerts(
       return
     }
     seen.add(id)
-    if (outcome.kind === 'ok') {
+    if (outcome.kind === 'ok' && alerts.length < MAX_ALERTS) {
       alerts.push(outcome.alert)
     } else {
+      // Past the limit, an alert is held like an invalid one: the others keep
+      // paging, and nothing it had open or in HomeKit is removed.
+      if (outcome.kind === 'ok') {
+        overLimit.push(id)
+      }
       heldAlertIds.push(id)
     }
   })
+  if (overLimit.length > 0) {
+    const names = overLimit.length === 1 ? overLimit[0] : `${overLimit.slice(0, -1).join(', ')} and ${overLimit.at(-1)}`
+    warnings.push(`at most ${MAX_ALERTS} alerts page; ${names} ${overLimit.length === 1 ? 'is' : 'are'} held until the list is shorter (nothing is sent or removed)`)
+  }
   return { alerts, heldAlertIds }
 }
 
