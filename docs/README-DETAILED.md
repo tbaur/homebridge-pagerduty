@@ -134,7 +134,7 @@ Files written: everything goes in one `homebridge-pagerduty` directory inside th
 | `name` | `PagerDuty` | Name shown in Homebridge logs. Required by Homebridge |
 | `routingKey` | | Events API v2 integration key, 32 letters and digits. Without it the plugin logs one line and starts nothing |
 | `region` | `us` | `us` or `eu` |
-| `source` | `homebridge` | Sent as the event source and used as the first part of every alert's key. 1–32 letters, digits, dot, underscore or hyphen. Two installs that share one integration key must use different values, or their alerts merge |
+| `source` | `homebridge` | Sent as the event source and used as the first part of every alert's key. 1–32 letters, digits, dot, underscore or hyphen. Two installs that share one integration key must use different values, or their alerts merge. Changing it pages again for each open alert |
 | `alerts` | `[]` | Up to 30 alerts. See [`alerts[]` entries](#alerts-entries) |
 | `maintenance.switch` | `false` | Add the maintenance switch |
 | `maintenance.name` | `PagerDuty Maintenance` | The maintenance switch's name in HomeKit, up to 64 characters. See [HomeKit names](#homekit-names) |
@@ -151,7 +151,7 @@ Files written: everything goes in one `homebridge-pagerduty` directory inside th
 | Field | Required | Description |
 | --- | --- | --- |
 | `id` | ✓ | Stable identifier: a lowercase letter, then up to 31 lowercase letters, digits or hyphens. Unique. Changing it creates a new alert and new switches |
-| `name` | ✓ | Accessory Prefix, up to 64 characters. Each level's switch is named with it and the severity, such as `Leak Critical`. Also labels the alert in the Homebridge log. See [HomeKit names](#homekit-names) |
+| `name` | ✓ | Accessory Prefix, up to 64 characters. Each level's switch is named with it and the severity, such as `Leak Critical`. Also labels the alert in the Homebridge log. A missing name uses the alert `id`, and a longer one is cut to 64 characters, with a `warn`. See [HomeKit names](#homekit-names) |
 | `summary` | ✓ | PagerDuty Message, 1–1024 characters. Sent when any of the alert's switches turns on, with that switch's severity |
 | `levels` | ✓ | 1–4 levels, each with a different `severity` |
 | `resolveAfterMinutes` | | Resolve automatically this many minutes after the last On, 0–10080. `0` (default) is never |
@@ -258,13 +258,15 @@ HomeKit accepts a name that starts and ends with a letter or digit and holds onl
 ### How a bad config is handled
 
 - **No `routingKey`:** one `info` line, nothing started, cached accessories kept.
-- **A config that cannot be used** (a malformed key, an invalid `source`, more than 30 alerts): the reasons are logged at `error`, the platform stops, and cached accessories are kept. They show No Response until it is fixed.
+- **A config that cannot be used** (a malformed key, a `source` that is set but invalid, more than 30 alerts): the reasons are logged at `error`, the platform stops, and cached accessories are kept. They show No Response until it is fixed. A guessed `source` could merge your alerts with another install's, so an invalid one is not replaced.
+- **A blank or `null` `source`:** `homebridge` is used, with a `warn`. If you had set a different `source`, each open alert pages again under the new one. If another install that shares the integration key also uses `homebridge`, the alerts of the two installs merge, so set `source` on each.
 - **One bad alert entry with a usable `id`:** that alert is held (see [Reliability in detail](#reliability-in-detail)), with a `warn` that names the problem.
 - **An entry with no usable `id`:** skipped with a `warn`.
 - **A repeated `id`:** the second entry is skipped with a `warn`.
 - **Out-of-range numbers:** clamped, with a `warn`.
 - **An unusable maintenance switch or delivery sensor name** (too long, not text, or with control characters): the default name is used, with a `warn`.
-- **A name HomeKit would refuse:** fixed as [HomeKit names](#homekit-names) describes, with a `warn`. An alert is never held for its name.
+- **A name HomeKit would refuse:** fixed as [HomeKit names](#homekit-names) describes, with a `warn`.
+- **An alert `name` that is missing, not text, too long or has control characters:** a missing name or one that is not text uses the alert `id`, control characters are replaced like other characters HomeKit refuses, and a name longer than 64 characters is cut to fit. Each fix logs a `warn` that names the alert. An alert is never held for its name, so it still pages.
 - **A `signals` entry that cannot be read:** held, or its switch kept, as [`signals` entries](#signals-entries) describes.
 
 ## Accessory identity

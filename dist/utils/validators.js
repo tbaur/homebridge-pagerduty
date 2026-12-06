@@ -16,7 +16,8 @@
  *   anyone their automations.
  * - **One bad alert.** An entry with a readable `id` but a bad field is
  *   *held*: its state and accessories stay exactly as they were and nothing is
- *   sent for it. Treating it as removed would resolve a live incident.
+ *   sent for it. Treating it as removed would resolve a live incident. A bad
+ *   name never holds an alert; it is fixed instead, with a warning.
  *
  * Nothing here ever puts the routing key into a message: not its length, not
  * a prefix, not "you typed ... ". Validation says whether it is usable.
@@ -68,7 +69,7 @@ function validateConfig(raw) {
         return { status: 'notConfigured', errors, warnings };
     }
     const region = validateRegion(config.region, warnings);
-    const source = validateSource(config.source, errors);
+    const source = validateSource(config.source, errors, warnings);
     const { plugins: signalPlugins, held: heldSignals } = validateSignalPlugins(config.signals, warnings);
     const { alerts, heldAlertIds } = validateAlerts(config.alerts, errors, warnings);
     const maintenance = {
@@ -125,11 +126,21 @@ function validateRegion(value, warnings) {
     return 'us';
 }
 /**
- * `source` is fatal when wrong rather than defaulted: it is part of every
- * `dedup_key`, and a silent fallback would orphan every open alert.
+ * `source` starts every new `dedup_key`. A resolve reuses the key recorded
+ * when the alert opened, so changing `source` resolves each open alert and
+ * opens it again under the new key, which pages again.
+ *
+ * Unset, `null` or blank uses the default, because some tools write a cleared
+ * field that way and stopping the platform would stop every page. Any other
+ * value that does not fit is fatal: guessing a value could merge these alerts
+ * with those of another install that shares the integration key.
  */
-function validateSource(value, errors) {
+function validateSource(value, errors, warnings) {
     if (value === undefined) {
+        return settings_1.DEFAULT_SOURCE;
+    }
+    if (value === null || (typeof value === 'string' && value.trim() === '')) {
+        warnings.push(`source is blank; using ${settings_1.DEFAULT_SOURCE}`);
         return settings_1.DEFAULT_SOURCE;
     }
     if (typeof value !== 'string' || !exports.SOURCE_PATTERN.test(value)) {
@@ -336,12 +347,11 @@ function validateAlert(entry, index, warnings) {
     }
     const id = alert.id;
     const problems = [];
-    const text = validateText({ value: alert.name, field: 'name', max: settings_1.MAX_NAME_LENGTH, problems });
-    const name = text === undefined ? undefined : alertPrefix({ id, text, warnings });
+    const name = alertPrefix({ id, value: alert.name, warnings });
     const summary = validateText({ value: alert.summary, field: 'summary', max: settings_1.MAX_SUMMARY_LENGTH, problems });
-    const levels = validateLevels(alert.levels, name ?? id, problems);
+    const levels = validateLevels(alert.levels, name, problems);
     const resolveAfterMinutes = validateMinutes(alert.resolveAfterMinutes, problems);
-    if (name === undefined || summary === undefined || levels === undefined || problems.length > 0) {
+    if (summary === undefined || levels === undefined || problems.length > 0) {
         warnings.push(`alert ${id} is held until fixed (nothing is sent or removed): ${problems.join('; ')}`);
         return { kind: 'held', id };
     }
@@ -408,14 +418,37 @@ function count(text, character) {
  * An alert's accessory prefix, made safe for HomeKit.
  *
  * Never holds the alert: holding sends nothing, and a name is not worth a
- * missed page. A name with nothing usable in it falls back to the alert id.
+ * missed page. A missing name, or one with nothing usable in it, falls back
+ * to the alert id. Control characters and anything else HomeKit refuses are
+ * cleaned, and a name that is too long is cut short. Each fix is a warning.
  */
 function alertPrefix(input) {
-    const { id, text, warnings } = input;
+    const { id, value, warnings } = input;
+    if (value === undefined || value === null || (typeof value === 'string' && value.trim() === '')) {
+        warnings.push(`alert ${id}: name is missing; using ${id}`);
+        return id;
+    }
+    if (typeof value !== 'string') {
+        warnings.push(`alert ${id}: name is not text; using ${id}`);
+        return id;
+    }
+    const text = value.trim();
     const cleaned = homeKitPrefix(text);
-    const prefix = cleaned.length > 0 ? cleaned : id;
+    const tooLong = cleaned.length > settings_1.MAX_NAME_LENGTH;
+    const fitted = tooLong ? cutToLength(cleaned, settings_1.MAX_NAME_LENGTH).trimEnd() : cleaned;
+    const prefix = fitted.length > 0 ? fitted : id;
     if (prefix !== text) {
-        warnings.push(`alert ${id}: name ${(0, redact_1.forLog)(text)} is not a valid HomeKit name; using ${(0, redact_1.forLog)(prefix)}`);
+        const reasons = [];
+        if (settings_1.CONTROL_CHARACTERS.test(text)) {
+            reasons.push('contains control characters');
+        }
+        else if (cleaned !== text) {
+            reasons.push('is not a valid HomeKit name');
+        }
+        if (tooLong) {
+            reasons.push(`is longer than ${settings_1.MAX_NAME_LENGTH} characters`);
+        }
+        warnings.push(`alert ${id}: name ${(0, redact_1.forLog)(text)} ${reasons.join(' and ')}; using ${(0, redact_1.forLog)(prefix)}`);
     }
     return prefix;
 }

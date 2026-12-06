@@ -45,7 +45,7 @@
         "maxLength": 32,
         "pattern": "^[A-Za-z0-9._-]{1,32}$",
         "default": "homebridge",
-        "description": "Shown on each alert in PagerDuty. If two Homebridge installs share one integration key, give each a different source. Resolve open alerts before you change it."
+        "description": "Shown on each alert in PagerDuty. If two Homebridge installs share one integration key, give each a different source. Changing it pages again for each open alert."
       },
       "alerts": {
         "title": "HomeKit Alerts",
