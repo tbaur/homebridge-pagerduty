@@ -1019,4 +1019,59 @@ describe('the signal store', () => {
       expect(body.payload.summary).toBe('Zone Two door open')
     }
   })
+
+  it('batches the state file write for a change that only touches the plugin text', async () => {
+    const settings = signal({ signal: 'door', summary: 'Zone Two door open' })
+    const h = start(resolvedConfig({ alerts: [], signalPlugins: [allowedPlugin('homebridge-example', [settings])] }), {
+      createReader: scriptedReader([
+        rows([row()]),
+        rows([row({ summary: 'Still open', updatedAt: 2 })]),
+        rows([row({ summary: 'Open for a while', updatedAt: 3 })]),
+      ]),
+    })
+    await flush()
+    await h.store.flush()
+    const before = readFileSync(join(dir, STATE_FILE), 'utf8')
+
+    jest.advanceTimersByTime(4_000)
+    await flush()
+    await h.store.flush()
+    expect(readFileSync(join(dir, STATE_FILE), 'utf8')).toBe(before)
+
+    jest.advanceTimersByTime(10_000)
+    expect((await stateOnDisk(h)).rowsSeen['homebridge-example/door']!.summary).toBe('Open for a while')
+  })
+
+  it('writes a batched change on stop', async () => {
+    const settings = signal({ signal: 'door', summary: 'Zone Two door open' })
+    const h = start(resolvedConfig({ alerts: [], signalPlugins: [allowedPlugin('homebridge-example', [settings])] }), {
+      createReader: scriptedReader([rows([row()]), rows([row({ summary: 'Still open', updatedAt: 2 })])]),
+    })
+    await flush()
+    jest.advanceTimersByTime(2_000)
+    await flush()
+
+    await h.controller.stop()
+    running = running.filter((entry) => entry !== h.controller)
+
+    expect((JSON.parse(readFileSync(join(dir, STATE_FILE), 'utf8')) as PersistedState).rowsSeen['homebridge-example/door']!.summary)
+      .toBe('Still open')
+  })
+
+  it('leaves the state file alone when it stops to give it to another instance', async () => {
+    const settings = signal({ signal: 'door', summary: 'Zone Two door open' })
+    const h = start(resolvedConfig({ alerts: [], signalPlugins: [allowedPlugin('homebridge-example', [settings])] }), {
+      createReader: scriptedReader([rows([row()]), rows([row({ summary: 'Still open', updatedAt: 2 })])]),
+    })
+    await flush()
+    await h.store.flush()
+    const before = readFileSync(join(dir, STATE_FILE), 'utf8')
+    jest.advanceTimersByTime(2_000)
+    await flush()
+
+    await h.controller.stop({ yieldState: true })
+    running = running.filter((entry) => entry !== h.controller)
+
+    expect(readFileSync(join(dir, STATE_FILE), 'utf8')).toBe(before)
+  })
 })

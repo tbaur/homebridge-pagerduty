@@ -86,8 +86,14 @@ export declare class AlertController {
      * itself.
      */
     start(): void;
-    /** Stop timers and the sender, close the store, and finish writing state. */
-    stop(): Promise<void>;
+    /**
+     * Stop timers and the sender, close the store, and finish writing state.
+     * With `yieldState`, another instance now owns the state file, so a write
+     * that was only waiting is dropped rather than written over theirs.
+     */
+    stop(options?: {
+        yieldState?: boolean;
+    }): Promise<void>;
     /** Called after any change HomeKit should see. */
     onChange(listener: () => void): void;
     isLevelOn(alertId: string, severity: Severity): boolean;

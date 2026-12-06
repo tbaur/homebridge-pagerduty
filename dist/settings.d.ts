@@ -117,6 +117,13 @@ export declare const OUTAGE_REWARN_MS: number;
  * leaves no stale file, and rare enough not to hammer a failing card.
  */
 export declare const STATE_WRITE_RETRY_MS = 30000;
+/**
+ * Longest a signal's new text waits before the state file is written. Policy:
+ * a writer may change a summary every second, and an SD card should not take
+ * a synced write for each. Nothing a restart needs is lost: the text is read
+ * from the store again, and any page or resolve still writes at once.
+ */
+export declare const DEFERRED_SAVE_MS = 10000;
 /** How often the delivery sensor is re-evaluated while anything is pending. */
 export declare const DELIVERY_HEALTH_TICK_MS = 5000;
 /**

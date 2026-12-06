@@ -312,6 +312,67 @@ describe('StateStore', () => {
     })
   })
 
+  describe('saveSoon', () => {
+    beforeEach(() => {
+      jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate', 'clearImmediate'] })
+    })
+
+    afterEach(() => {
+      jest.useRealTimers()
+    })
+
+    it('writes once, with the latest state, after a short wait', async () => {
+      const written: PersistedState[] = []
+      const store = new StateStore({ path, log: fakeLogger(), persistDelivery: true, write: (_path, value) => {
+        written.push(value as PersistedState)
+        return Promise.resolve()
+      } })
+      const state = emptyState()
+
+      store.saveSoon(state)
+      state.routingKeyFingerprint = 'later'
+      store.saveSoon(state)
+      expect(written).toHaveLength(0)
+
+      jest.advanceTimersByTime(10_000)
+      await store.flush()
+      expect(written.map((entry) => entry.routingKeyFingerprint)).toEqual(['later'])
+    })
+
+    it('is replaced by an immediate save, and written by close', async () => {
+      let writes = 0
+      const store = new StateStore({ path, log: fakeLogger(), persistDelivery: true, write: () => {
+        writes += 1
+        return Promise.resolve()
+      } })
+
+      store.saveSoon(emptyState())
+      await store.save(emptyState())
+      jest.advanceTimersByTime(10_000)
+      await store.flush()
+      expect(writes).toBe(1)
+
+      store.saveSoon(emptyState())
+      await store.close()
+      expect(writes).toBe(2)
+    })
+
+    it('drops a pending write when closed by an instance giving the file up', async () => {
+      let writes = 0
+      const store = new StateStore({ path, log: fakeLogger(), persistDelivery: true, write: () => {
+        writes += 1
+        return Promise.resolve()
+      } })
+
+      store.saveSoon(emptyState())
+      await store.close({ dropPending: true })
+      jest.advanceTimersByTime(10_000)
+      await store.flush()
+
+      expect(writes).toBe(0)
+    })
+  })
+
   it('names a state file written by a newer version when it moves it aside', () => {
     writeFileSync(path, JSON.stringify({ ...populated(), version: 7 }))
     const log = fakeLogger()
