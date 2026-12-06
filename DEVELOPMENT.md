@@ -48,19 +48,19 @@ Other plugins write to `<storage>/homebridge-pagerduty/<identifier>/signals.sqli
 
 - **The identifier is not the package version.** It changes only for a breaking change: a different path or table definition, a column that writers must fill, or a row that used to be read and no longer would be. A major release does not need a new identifier, and several majors can share one.
 - **Within one identifier, the reader only becomes more accepting.** Never start rejecting a row that a release with the same identifier read. Clean the value instead, as the reader does with control characters in a summary. A new column needs a default, and no writer may be required to fill it.
-- **The published module is frozen per identifier.** `tests/fixtures/signal-modules/<identifier>.ts.txt` is the copy that writers have. The module in `docs/SIGNALS-AGENT.md` must match the current one, and every frozen copy is compiled and run against the reader. Change a frozen copy only for a fix that writes the same rows, and say so in the PR.
+- **The published module is frozen per revision within an identifier.** `tests/fixtures/signal-modules/<identifier>/r<N>.ts.txt` is each copy that writers may have. The module in `docs/SIGNALS-AGENT.md` must match the newest revision of the current identifier. Every revision is kept and run against the reader for as long as the identifier is read. A change to the published module is a new revision, never an edit to a published one.
 - **Name a new identifier `signals-<YYYY-MM-DD>`,** after the date that it was defined.
 
 To introduce a new identifier, which a minor release may do:
 
-1. Set `SIGNAL_INTERFACE_ID`, add its frozen module, and move `docs/SIGNALS.md`, `docs/SIGNALS-AGENT.md` and `scripts/reference-writer.js` to it.
+1. Set `SIGNAL_INTERFACE_ID`, add its module as `r1.ts.txt` in a new fixture directory, and move `docs/SIGNALS.md`, `docs/SIGNALS-AGENT.md` and `scripts/reference-writer.js` to it.
 2. Keep reading the old identifier for the rest of the major version. The reader opens one store today, so this step adds reading several. When a plugin has rows in both stores, the rows in the new store win.
-3. Keep the old frozen module and its test for as long as its store is read.
+3. Keep the old identifier's fixture directory for as long as its store is read.
 
 To retire an identifier, which only a major release may do:
 
 1. Stop reading it, and delete the code that read it.
-2. Remove its frozen module.
+2. Remove its fixture directory.
 3. Say so in the release notes, in the `feat!:` commit body.
 
 ## Commands
