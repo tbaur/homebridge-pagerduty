@@ -153,7 +153,7 @@ What your plugin does:
    Keep the busy timeout short. `node:sqlite` is synchronous, so while it waits for a lock, your whole bridge process waits too.
 2. **Open the store once and keep the connection.**
 3. **Write only rows whose `plugin` is your own package name.**
-4. **At startup, write the current state of every signal you own,** whether it is active or not. That clears any condition that ended while Homebridge was down.
+4. **Write each signal as soon as you know its state,** at startup or later, active or not. Never write `active = 0` as a placeholder before you know: that resolves a page that is still needed, and the next write opens a new one. If your signal names include a device, resolve the signals of devices that are gone once you know every device. The module in [SIGNALS-AGENT.md](SIGNALS-AGENT.md) does that with `clearExcept`.
 5. **When a condition changes, insert or update its row,** and set `updated_at` on every write. A new `summary` or `severity` while `active` stays `1` updates the open PagerDuty alert. A write that changes only `updated_at` does not.
 6. **To clear a condition, write `active = 0`.** Deleting the row also clears it.
 7. **Write when something changes, not on a timer,** and at most once per second for each signal.
