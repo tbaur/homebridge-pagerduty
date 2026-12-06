@@ -636,3 +636,29 @@ describe('resolveAccessories', () => {
     expect(warnings[0]).toMatch(/skipped homebridge-example\/s20, .*homebridge-example\/s24 and 2 more$/)
   })
 })
+
+describe('validateConfig: null counts as not set', () => {
+  it('reads a null number, region or name as its default, without holding anything or warning', () => {
+    const result = validateConfig(base({
+      region: null,
+      maintenance: { switch: true, name: null, maxMinutes: null },
+      options: { diagnosticsInterval: null, deliveryFaultSensorName: null },
+      alerts: [{ id: 'leak', name: 'Leak', summary: 'Water detected', levels: [{ severity: 'critical' }], resolveAfterMinutes: null, bypassMaintenance: null }],
+    }))
+
+    expect(result.status).toBe('ok')
+    expect(result.warnings).toEqual([])
+    expect(result.config?.heldAlertIds).toEqual([])
+    expect(result.config?.alerts[0]).toEqual(expect.objectContaining({ id: 'leak', resolveAfterMinutes: 0, bypassMaintenance: false }))
+    expect(result.config?.region).toBe('us')
+    expect(result.config?.maintenance).toEqual({ switch: true, name: 'PagerDuty Maintenance', maxMinutes: 240 })
+    expect(result.config?.options.diagnosticsInterval).toBe(0)
+  })
+
+  it('reads null alerts as no alerts, rather than an unusable config', () => {
+    const result = validateConfig(base({ alerts: null }))
+
+    expect(result.status).toBe('ok')
+    expect(result.config?.alerts).toEqual([])
+  })
+})

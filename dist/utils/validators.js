@@ -120,8 +120,11 @@ function validateRoutingKey(value, errors, warnings) {
     return { key: trimmed };
 }
 function validateRegion(value, warnings) {
-    if (value === undefined || value === 'us' || value === 'eu') {
-        return value ?? 'us';
+    if (value === undefined || value === null) {
+        return 'us';
+    }
+    if (value === 'us' || value === 'eu') {
+        return value;
     }
     warnings.push(`region ${(0, redact_1.forLog)(value)} is not us or eu; using us`);
     return 'us';
@@ -294,7 +297,7 @@ function validateSeverityOverride(value, label, warnings) {
 function validateAlerts(value, errors, warnings) {
     const alerts = [];
     const heldAlertIds = [];
-    if (value === undefined) {
+    if (value === undefined || value === null) {
         return { alerts, heldAlertIds };
     }
     if (!Array.isArray(value)) {
@@ -508,7 +511,9 @@ function levelSwitchName(prefix, severity) {
     return `${(0, text_1.cutToLength)(prefix, settings_1.MAX_NAME_LENGTH - suffix.length - 1).trimEnd()} ${suffix}`;
 }
 function validateMinutes(value, problems) {
-    if (value === undefined) {
+    // Null too: the settings screen may save a cleared number box as null, and
+    // holding the alert for it would stop it paging.
+    if (value === undefined || value === null) {
         return 0;
     }
     if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > settings_1.MAX_RESOLVE_AFTER_MINUTES) {
@@ -533,7 +538,7 @@ function validateOptions(value, warnings) {
 }
 function clampInteger(input) {
     const { value, label, range, fallback, warnings } = input;
-    if (value === undefined) {
+    if (value === undefined || value === null) {
         return fallback;
     }
     if (typeof value !== 'number' || !Number.isFinite(value)) {
