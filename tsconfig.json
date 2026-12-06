@@ -13,6 +13,10 @@
     "moduleResolution": "node10",
     "ignoreDeprecations": "6.0",
     "lib": ["ES2022"],
+    // TypeScript 6 loads no `@types` package that is not listed here. Before
+    // this line, the build got Node's types only because `fast-srp-hap` 2.0.4
+    // referenced them from its own declarations, and 2.0.5 stopped doing so.
+    "types": ["node"],
     "outDir": "./dist",
     "rootDir": "./src",
     "strict": true,
