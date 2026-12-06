@@ -78,16 +78,16 @@ function fakeApi(): FakeApi {
     },
     shutdown: async () => {
       // Homebridge does not await shutdown, but the test must: the final state
-      // write is real disk I/O, and cleanup would race it on a slow runner.
-      const stops = jest.spyOn(AlertController.prototype, 'stop')
+      // write and the settings screen write are real disk I/O, and cleanup
+      // would race them on a slow runner. The platform's own stop resolves once
+      // both have landed, so wait for exactly that rather than a few turns.
+      // The cast reaches a private method; nothing else in a test needs it.
+      const stops = jest.spyOn(PagerDutyPlatform.prototype as unknown as { stop(): Promise<void> }, 'stop')
       for (const handler of handlers.get('shutdown') ?? []) {
         handler()
       }
       await Promise.all(stops.mock.results.map((result) => result.value))
       stops.mockRestore()
-      for (let index = 0; index < 8; index += 1) {
-        await new Promise((resolve) => setImmediate(resolve))
-      }
     },
   }
 }
