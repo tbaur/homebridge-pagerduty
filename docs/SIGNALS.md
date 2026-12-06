@@ -252,4 +252,4 @@ The user can change the title and severity of each signal, let it page during ma
 
 **Allowing a plugin is not authentication.** Any process that runs as the Homebridge user can write any `plugin` value. The setting stops a well-behaved plugin from paging people who never asked it to. It does not stop harmful code, and it does not need to: code that runs as that user can already read `config.json` and the integration key in it.
 
-The plugin creates the `homebridge-pagerduty` directory, and the interface directory inside it, owner-only (`0700`). It creates the store and its `-wal` and `-shm` files owner-only (`0600`). If it finds them with looser permissions, it tightens them and logs that.
+The plugin creates the `homebridge-pagerduty` directory, and the interface directory inside it, owner-only (`0700`). It creates the store and its `-wal` and `-shm` files owner-only (`0600`). If it finds any of these directories or files with looser permissions, it tightens them and logs that.

@@ -27,6 +27,7 @@ import type { PluginLogger } from '../types'
 import { isSeverity } from '../types'
 import { writeJsonAtomic } from '../utils/atomic-file'
 import { describeError, errorCode, StateUnreadableError } from '../utils/errors'
+import { tightenToOwner } from '../utils/private-mode'
 import type { PersistedState } from './model'
 import { emptyState, STATE_VERSION } from './model'
 
@@ -99,10 +100,20 @@ export class StateStore {
 
   /** Load the state file. Throws {@link StateUnreadableError}; see the file header. */
   load(): LoadResult {
+    const directory = dirname(this.options.path)
     try {
-      mkdirSync(dirname(this.options.path), { recursive: true, mode: PRIVATE_DIR_MODE })
+      mkdirSync(directory, { recursive: true, mode: PRIVATE_DIR_MODE })
     } catch (error) {
       throw new StateUnreadableError('state directory could not be created', { cause: error })
+    }
+    try {
+      if (tightenToOwner(directory, PRIVATE_DIR_MODE) === 'tightened') {
+        this.options.log.info(`tightened ${directory} to owner-only`)
+      }
+    } catch (error) {
+      // The files inside are owner-only either way, so this is not worth
+      // stopping the platform for.
+      this.options.log.debug(`could not tighten ${directory}: ${describeError(error)}`)
     }
     let raw: string
     try {

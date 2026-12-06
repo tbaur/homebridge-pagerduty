@@ -28,6 +28,7 @@ const node_fs_1 = require("node:fs");
 const node_path_1 = require("node:path");
 const settings_1 = require("../settings");
 const errors_1 = require("../utils/errors");
+const private_mode_1 = require("../utils/private-mode");
 const schema_1 = require("./schema");
 function loadNodeSqlite() {
     return process.getBuiltinModule('node:sqlite');
@@ -159,20 +160,25 @@ class SignalReader {
         connection.lastDataVersion = version;
         return { kind: 'rows', rows, complete: raw.length <= settings_1.MAX_SIGNAL_ROWS, catalog, invalidRows };
     }
-    /** Owner-only on POSIX systems, for the main file and SQLite's two side files. */
+    /**
+     * Owner-only on POSIX systems: the store's folder, the main file and
+     * SQLite's two side files, which exist only while a connection is open.
+     * Only the store's own folder: its parent is the state store's to tighten.
+     */
     tightenModes() {
-        if ((this.options.platform ?? process.platform) === 'win32') {
-            return;
-        }
-        for (const file of [this.options.path, `${this.options.path}-wal`, `${this.options.path}-shm`]) {
+        const platform = this.options.platform ?? process.platform;
+        const paths = [
+            [(0, node_path_1.dirname)(this.options.path), settings_1.PRIVATE_DIR_MODE],
+            ...[this.options.path, `${this.options.path}-wal`, `${this.options.path}-shm`].map((file) => [file, settings_1.PRIVATE_FILE_MODE]),
+        ];
+        for (const [path, mode] of paths) {
             try {
-                if (((0, node_fs_1.statSync)(file).mode & 0o077) !== 0) {
-                    (0, node_fs_1.chmodSync)(file, settings_1.PRIVATE_FILE_MODE);
-                    this.options.log.info(`tightened ${file} to owner-only`);
+                if ((0, private_mode_1.tightenToOwner)(path, mode, platform) === 'tightened') {
+                    this.options.log.info(`tightened ${path} to owner-only`);
                 }
             }
-            catch {
-                // The side files exist only while a connection is open.
+            catch (error) {
+                this.options.log.debug(`could not tighten ${path}: ${(0, errors_1.describeError)(error)}`);
             }
         }
     }
