@@ -75,6 +75,21 @@ describe('StateStore', () => {
     expect(log.lines('warn')[0]).toContain('moved aside')
   })
 
+  it('keeps only the newest few corrupt files it moved aside, because each holds alert names', () => {
+    for (const stamp of [100, 200, 300, 400]) {
+      writeFileSync(`${path}.corrupt-${stamp}`, '{}')
+    }
+    writeFileSync(path, '{ torn')
+
+    new StateStore({ path, log: fakeLogger(), persistDelivery: true, now: () => 500 }).load()
+
+    expect(readdirSync(dir).filter((name) => name.includes('.corrupt-')).sort()).toEqual([
+      'state.json.corrupt-300',
+      'state.json.corrupt-400',
+      'state.json.corrupt-500',
+    ])
+  })
+
   it('still starts empty when a corrupt file cannot be moved aside', () => {
     writeFileSync(path, 'not json')
     chmodSync(dir, 0o500)

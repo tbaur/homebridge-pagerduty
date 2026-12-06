@@ -19,8 +19,8 @@
  */
 
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, renameSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 
 import { DEFERRED_SAVE_MS, OUTAGE_REWARN_MS, PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, STATE_WRITE_RETRY_MS } from '../settings'
 import type { PluginLogger } from '../types'
@@ -50,6 +50,12 @@ export interface StateStoreOptions {
   now?: () => number
   write?: (path: string, value: unknown, mode: number) => Promise<void>
 }
+
+/**
+ * Corrupt state files kept for a look afterwards. Policy: enough to compare a
+ * few, and no more, because each one holds the names of the user's alerts.
+ */
+const KEEP_CORRUPT_FILES = 3
 
 /** SHA-256 of the routing key. The only form of the key that is ever persisted. */
 export function fingerprintRoutingKey(routingKey: string): string {
@@ -276,8 +282,26 @@ export class StateStore {
     try {
       renameSync(this.options.path, aside)
       this.options.log.warn(`${what}; moved aside and starting empty: ${aside}`)
+      this.pruneCorruptFiles()
     } catch (error) {
       this.options.log.warn(`${what} and could not be moved aside (${describeError(error)}); starting empty`)
+    }
+  }
+
+  /** Delete all but the newest {@link KEEP_CORRUPT_FILES} files that {@link moveAside} made. */
+  private pruneCorruptFiles(): void {
+    const directory = dirname(this.options.path)
+    const prefix = `${basename(this.options.path)}.corrupt-`
+    try {
+      const stamped = readdirSync(directory)
+        .map((name) => ({ name, stamp: corruptStamp(name, prefix) }))
+        .filter((entry): entry is { name: string; stamp: number } => entry.stamp !== undefined)
+        .sort((a, b) => b.stamp - a.stamp)
+      for (const { name } of stamped.slice(KEEP_CORRUPT_FILES)) {
+        rmSync(join(directory, name), { force: true })
+      }
+    } catch (error) {
+      this.options.log.debug(`old corrupt state files were not removed: ${describeError(error)}`)
     }
   }
 }
@@ -291,6 +315,11 @@ function newerStateVersion(raw: string): number | undefined {
   } catch {
     return undefined
   }
+}
+
+function corruptStamp(name: string, prefix: string): number | undefined {
+  const stamp = Number(name.slice(prefix.length))
+  return name.startsWith(prefix) && Number.isInteger(stamp) ? stamp : undefined
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

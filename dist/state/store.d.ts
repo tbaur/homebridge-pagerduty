@@ -114,6 +114,8 @@ export declare class StateStore {
     /** The disk refused a write. Paging carries on from memory, so say so and try again later. */
     private failed;
     private moveAside;
+    /** Delete all but the newest {@link KEEP_CORRUPT_FILES} files that {@link moveAside} made. */
+    private pruneCorruptFiles;
 }
 /**
  * Parse the state file strictly.
