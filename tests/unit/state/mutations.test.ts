@@ -41,7 +41,7 @@ describe('applyLevelWrite', () => {
     applyLevelWrite(state, alert(), { severity: 'critical', on: true, at: 10 })
 
     expect(applyLevelWrite(state, alert(), { severity: 'critical', on: true, at: 20 })).toBe(false)
-    expect(state.levels['leak:critical']!.changedAt).toBe(10)
+    expect(state.levels['leak:critical'].changedAt).toBe(10)
   })
 
   it('restarts the resolve timer on a repeated On', () => {
@@ -50,7 +50,7 @@ describe('applyLevelWrite', () => {
     applyLevelWrite(state, timed, { severity: 'critical', on: true, at: 0 })
 
     expect(applyLevelWrite(state, timed, { severity: 'critical', on: true, at: 10 * MINUTE })).toBe(true)
-    expect(state.alerts.leak!.resolveAt).toBe(40 * MINUTE)
+    expect(state.alerts.leak.resolveAt).toBe(40 * MINUTE)
   })
 
   it('cancels the timer when the last level goes off, not before', () => {
@@ -60,11 +60,11 @@ describe('applyLevelWrite', () => {
     applyLevelWrite(state, timed, { severity: 'critical', on: true, at: 0 })
 
     applyLevelWrite(state, timed, { severity: 'warning', on: false, at: 1 })
-    expect(state.alerts.freezer!.resolveAt).toBe(30 * MINUTE)
+    expect(state.alerts.freezer.resolveAt).toBe(30 * MINUTE)
     expect(isAnyLevelOn(state, timed)).toBe(true)
 
     applyLevelWrite(state, timed, { severity: 'critical', on: false, at: 2 })
-    expect(state.alerts.freezer!.resolveAt).toBeNull()
+    expect(state.alerts.freezer.resolveAt).toBeNull()
   })
 })
 
@@ -78,7 +78,7 @@ describe('expireResolveTimers', () => {
     expect(expireResolveTimers(state, [timed], 5 * MINUTE - 1)).toEqual([])
     expect(expireResolveTimers(state, [timed], 60 * MINUTE)).toEqual([timed])
     expect(isAnyLevelOn(state, timed)).toBe(false)
-    expect(state.alerts.freezer!.resolveAt).toBeNull()
+    expect(state.alerts.freezer.resolveAt).toBeNull()
   })
 })
 
@@ -113,8 +113,8 @@ describe('cancelDisabledResolveTimers', () => {
     applyLevelWrite(state, alert({ resolveAfterMinutes: 30 }), { severity: 'critical', on: true, at: 0 })
 
     expect(cancelDisabledResolveTimers(state, [alert()])).toEqual([alert()])
-    expect(state.alerts.leak!.resolveAt).toBeNull()
-    expect(state.levels['leak:critical']!.on).toBe(true)
+    expect(state.alerts.leak.resolveAt).toBeNull()
+    expect(state.levels['leak:critical'].on).toBe(true)
     expect(cancelDisabledResolveTimers(state, [alert()])).toEqual([])
   })
 
@@ -124,7 +124,7 @@ describe('cancelDisabledResolveTimers', () => {
     applyLevelWrite(state, timed, { severity: 'critical', on: true, at: 0 })
 
     expect(cancelDisabledResolveTimers(state, [timed])).toEqual([])
-    expect(state.alerts.leak!.resolveAt).toBe(30 * MINUTE)
+    expect(state.alerts.leak.resolveAt).toBe(30 * MINUTE)
   })
 })
 
@@ -178,7 +178,7 @@ describe('applyRows', () => {
 
     const result = applyRows(state, { rows: [row({ updatedAt: 5_000 })], complete: true, allowed: ALLOWED, switches: NO_SWITCHES, now: 1_000 })
 
-    expect(state.rowsSeen['homebridge-example/door']!.changedAt).toBe(1_000)
+    expect(state.rowsSeen['homebridge-example/door'].changedAt).toBe(1_000)
     expect(result.timeOutOfRange).toEqual([])
   })
 
@@ -188,7 +188,7 @@ describe('applyRows', () => {
 
     const result = applyRows(state, { rows: [row({ updatedAt: now * 1e6 })], complete: true, allowed: ALLOWED, switches: NO_SWITCHES, now })
 
-    expect(state.rowsSeen['homebridge-example/door']!.changedAt).toBe(now)
+    expect(state.rowsSeen['homebridge-example/door'].changedAt).toBe(now)
     expect(result.timeOutOfRange).toEqual(['homebridge-example/door'])
   })
 
@@ -198,7 +198,7 @@ describe('applyRows', () => {
 
     const result = applyRows(state, { rows: [row({ updatedAt: now / 1_000 })], complete: true, allowed: ALLOWED, switches: NO_SWITCHES, now })
 
-    expect(state.rowsSeen['homebridge-example/door']!.changedAt).toBe(now)
+    expect(state.rowsSeen['homebridge-example/door'].changedAt).toBe(now)
     expect(result.timeOutOfRange).toEqual(['homebridge-example/door'])
   })
 
@@ -226,7 +226,7 @@ describe('applyRows', () => {
     const result = applyRows(state, { rows: [row({ summary: 'Still open', updatedAt: 200 })], complete: true, allowed: ALLOWED, switches: NO_SWITCHES, now: 2_000 })
 
     expect(result).toEqual({ changed: [], dirty: true, timeOutOfRange: [] })
-    expect(state.rowsSeen['homebridge-example/door']!.summary).toBe('Still open')
+    expect(state.rowsSeen['homebridge-example/door'].summary).toBe('Still open')
   })
 
   it('treats an updated_at change alone as nothing', () => {
@@ -242,7 +242,7 @@ describe('applyRows', () => {
     applyRows(state, { rows: [row()], complete: true, allowed: ALLOWED, switches: NO_SWITCHES, now: 1_000 })
 
     expect(applyRows(state, { rows: [], complete: false, allowed: ALLOWED, switches: NO_SWITCHES, now: 2_000 }).changed).toEqual([])
-    expect(state.rowsSeen['homebridge-example/door']!.active).toBe(true)
+    expect(state.rowsSeen['homebridge-example/door'].active).toBe(true)
 
     expect(applyRows(state, { rows: [], complete: true, allowed: ALLOWED, switches: NO_SWITCHES, now: 3_000 }).changed)
       .toEqual(['homebridge-example/door'])
@@ -280,7 +280,7 @@ describe('applyRows', () => {
     const result = applyRows(state, { rows: [row({ severity: 'critical', updatedAt: 1_200 })], complete: true, allowed: ALLOWED, switches, now: 2_000 })
 
     expect(result.changed).toEqual(['homebridge-example/door'])
-    expect(state.rowsSeen['homebridge-example/door']!.severity).toBe('critical')
+    expect(state.rowsSeen['homebridge-example/door'].severity).toBe('critical')
     expect(state.switches['homebridge-example/door']).toEqual({ on: false, changedAt: 1_500 })
   })
 })

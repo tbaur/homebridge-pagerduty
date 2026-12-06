@@ -97,7 +97,7 @@ function validateConfig(raw) {
         status: 'ok',
         errors,
         warnings,
-        config: { routingKey: key, region, source, alerts, heldAlertIds, maintenance, signalPlugins, heldSignals, options },
+        config: { routingKey: key.key, region, source, alerts, heldAlertIds, maintenance, signalPlugins, heldSignals, options },
     };
 }
 function validateRoutingKey(value, errors, warnings) {
@@ -117,7 +117,7 @@ function validateRoutingKey(value, errors, warnings) {
         // Said without quoting anything. A pasted key often carries a newline.
         warnings.push('routingKey had surrounding whitespace; trimmed');
     }
-    return trimmed;
+    return { key: trimmed };
 }
 function validateRegion(value, warnings) {
     if (value === undefined || value === 'us' || value === 'eu') {

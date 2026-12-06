@@ -45,6 +45,7 @@ function messageOf(error: unknown): string {
     return error
   }
   try {
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- JSON.stringify returns undefined for undefined, a function or a symbol, though its type says string
     return JSON.stringify(error) ?? String(error)
   } catch {
     return String(error)

@@ -147,7 +147,7 @@ export function validateConfig(raw: unknown): ConfigValidationResult {
     status: 'ok',
     errors,
     warnings,
-    config: { routingKey: key, region, source, alerts, heldAlertIds, maintenance, signalPlugins, heldSignals, options },
+    config: { routingKey: key.key, region, source, alerts, heldAlertIds, maintenance, signalPlugins, heldSignals, options },
   }
 }
 
@@ -155,7 +155,7 @@ function validateRoutingKey(
   value: unknown,
   errors: string[],
   warnings: string[],
-): string | 'absent' | undefined {
+): { key: string } | 'absent' | undefined {
   if (value === undefined || value === null || (typeof value === 'string' && value.trim() === '')) {
     return 'absent'
   }
@@ -172,7 +172,7 @@ function validateRoutingKey(
     // Said without quoting anything. A pasted key often carries a newline.
     warnings.push('routingKey had surrounding whitespace; trimmed')
   }
-  return trimmed
+  return { key: trimmed }
 }
 
 function validateRegion(value: unknown, warnings: string[]): Region {
@@ -268,7 +268,7 @@ function validateSignalPlugins(value: unknown, warnings: string[]): SignalSettin
       warnings.push(`signals.${pluginConfigKey(plugin)}.allow is not true or false; ${HELD}`)
       held.plugins.push(plugin)
     } else {
-      plugins.push(validateSignalPlugin(plugin, entry as SignalPluginConfig, { warnings, held }))
+      plugins.push(validateSignalPlugin(plugin, entry, { warnings, held }))
     }
   }
   return { plugins, held }
@@ -298,7 +298,7 @@ function validateSignalPlugin(
       held.switches.signals.push(signalRefKey({ plugin, signal: name }))
     } else {
       read += 1
-      signals.push(validateSignalSettings({ plugin, signal: name }, settings as SignalSettingsConfig, context))
+      signals.push(validateSignalSettings({ plugin, signal: name }, settings, context))
     }
   }
   return { plugin, allow: entry.allow === true, signals }

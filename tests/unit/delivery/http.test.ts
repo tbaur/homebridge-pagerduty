@@ -143,12 +143,12 @@ describe('a normal exchange', () => {
 
     const response = await postJson(`${origin}/v2/enqueue`, { routing_key: FAKE_ROUTING_KEY, event_action: 'trigger' }, requestOptions())
 
-    expect(String(requested.mock.calls[0]![0]).startsWith('https://')).toBe(true)
+    expect(String(requested.mock.calls[0][0]).startsWith('https://')).toBe(true)
     expect(response.status).toBe(429)
     expect(response.headers['retry-after']).toBe('30')
     expect(seen[0]).toEqual(expect.objectContaining({ method: 'POST', path: '/v2/enqueue' }))
-    expect(seen[0]!.headers['content-type']).toBe('application/json')
-    expect(JSON.parse(seen[0]!.body)).toEqual({ routing_key: FAKE_ROUTING_KEY, event_action: 'trigger' })
+    expect(seen[0].headers['content-type']).toBe('application/json')
+    expect(JSON.parse(seen[0].body)).toEqual({ routing_key: FAKE_ROUTING_KEY, event_action: 'trigger' })
   })
 
   it('measures content-length in bytes', async () => {
@@ -156,7 +156,7 @@ describe('a normal exchange', () => {
 
     await postJson(`${origin}/v2/enqueue`, { summary: 'Chaudière' }, requestOptions())
 
-    expect(seen[0]!.headers['content-length']).toBe(String(Buffer.byteLength(JSON.stringify({ summary: 'Chaudière' }))))
+    expect(seen[0].headers['content-length']).toBe(String(Buffer.byteLength(JSON.stringify({ summary: 'Chaudière' }))))
   })
 
   it('posts an empty object for an undefined body', async () => {
@@ -164,7 +164,7 @@ describe('a normal exchange', () => {
 
     await postJson(`${origin}/v2/enqueue`, undefined, requestOptions())
 
-    expect(seen[0]!.body).toBe('{}')
+    expect(seen[0].body).toBe('{}')
   })
 
   it('does not follow a redirect, so a spoofed endpoint cannot collect the key', async () => {

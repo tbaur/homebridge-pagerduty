@@ -18,6 +18,7 @@ function withSettings(manifest: (() => unknown) | undefined, use: (settings: Set
     if (manifest !== undefined) {
       jest.doMock('../../package.json', manifest)
     }
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- loads a fresh copy of the module, or package.json, which is outside the TypeScript project
     use(require('../../src/settings') as SettingsModule)
   })
   jest.dontMock('../../package.json')
@@ -25,6 +26,7 @@ function withSettings(manifest: (() => unknown) | undefined, use: (settings: Set
 
 describe('readPluginVersion', () => {
   it('reads the version from package.json, once', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- loads a fresh copy of the module, or package.json, which is outside the TypeScript project
     const manifest = require('../../package.json') as { version: string }
 
     withSettings(undefined, (settings) => {

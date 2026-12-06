@@ -129,12 +129,14 @@ export class Sender {
         this.pending = false
         const action = this.deps.nextAction()
         if (action === undefined) {
+          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- a guard: if nextAction ever calls wake() synchronously, narrowing would not see it
           if (!this.pending) {
             break
           }
           continue
         }
         const delayMs = await this.attempt(action)
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- stop() can run while attempt() is awaited
         if (delayMs > 0 && !this.stopped) {
           this.backoff = this.sleep(delayMs)
           await this.backoff.promise

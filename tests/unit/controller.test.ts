@@ -395,7 +395,7 @@ describe('outages', () => {
 
   it('restarts a sender that stopped unexpectedly, from the health check', async () => {
     const log = fakeLogger()
-    const info = log.info
+    const info = log.info.bind(log)
     let thrown = false
     log.info = (message: string): void => {
       if (!thrown && message.endsWith('trigger sent (critical)')) {
@@ -568,7 +568,7 @@ describe('restarts', () => {
     await flush()
 
     expect(second.api.actions).toEqual(['trigger homebridge/leak critical', 'trigger homebridge/leak critical'])
-    expect(second.api.bodies[1]!.routing_key).toBe(OTHER_ROUTING_KEY)
+    expect(second.api.bodies[1].routing_key).toBe(OTHER_ROUTING_KEY)
     expect(second.log.lines('warn')[0]).toContain('the integration key changed while 1 alert(s) were open: Zone One Leak.')
   })
 
@@ -622,7 +622,7 @@ describe('dry run', () => {
     await flush()
 
     expect(real.api.actions).toEqual(['trigger homebridge/leak critical', 'trigger homebridge/leak critical'])
-    expect(real.api.bodies[1]!.routing_key).toBe(OTHER_ROUTING_KEY)
+    expect(real.api.bodies[1].routing_key).toBe(OTHER_ROUTING_KEY)
     expect(real.log.lines('warn')[0]).toContain('the integration key changed while 1 alert(s) were open')
   })
 
@@ -701,7 +701,7 @@ describe('the signal store', () => {
     await flush()
 
     expect(h.api.actions).toEqual(['trigger homebridge/homebridge-example/door critical'])
-    const body = h.api.bodies[0]!
+    const body = h.api.bodies[0]
     expect(body.event_action === 'trigger' && body.payload).toEqual(expect.objectContaining({
       summary: 'Zone Two door open',
       custom_details: { origin: 'signal', detail: 'Door open' },
@@ -1000,7 +1000,7 @@ describe('the signal store', () => {
     if (body?.event_action === 'trigger') {
       expect(body.payload.summary).toBe('Still open')
     }
-    expect((await stateOnDisk(h)).rowsSeen['homebridge-example/door']!.summary).toBe('Still open')
+    expect((await stateOnDisk(h)).rowsSeen['homebridge-example/door'].summary).toBe('Still open')
   })
 
   it('keeps a configured title when only the plugin text changes', async () => {
@@ -1039,7 +1039,7 @@ describe('the signal store', () => {
     expect(readFileSync(join(dir, STATE_FILE), 'utf8')).toBe(before)
 
     jest.advanceTimersByTime(10_000)
-    expect((await stateOnDisk(h)).rowsSeen['homebridge-example/door']!.summary).toBe('Open for a while')
+    expect((await stateOnDisk(h)).rowsSeen['homebridge-example/door'].summary).toBe('Open for a while')
   })
 
   it('writes a batched change on stop', async () => {
@@ -1054,7 +1054,7 @@ describe('the signal store', () => {
     await h.controller.stop()
     running = running.filter((entry) => entry !== h.controller)
 
-    expect((JSON.parse(readFileSync(join(dir, STATE_FILE), 'utf8')) as PersistedState).rowsSeen['homebridge-example/door']!.summary)
+    expect((JSON.parse(readFileSync(join(dir, STATE_FILE), 'utf8')) as PersistedState).rowsSeen['homebridge-example/door'].summary)
       .toBe('Still open')
   })
 

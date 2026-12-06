@@ -86,7 +86,7 @@ function fakeApi(): FakeApi {
       for (const handler of handlers.get('shutdown') ?? []) {
         handler()
       }
-      await Promise.all(stops.mock.results.map((result) => result.value))
+      await Promise.all(stops.mock.results.map((result): unknown => result.value))
       stops.mockRestore()
     },
   }
@@ -115,7 +115,7 @@ function config(overrides: Record<string, unknown> = {}): PlatformConfig {
     alerts: [{ id: 'leak', name: 'Zone One Leak', summary: 'Water detected', levels: [{ severity: 'critical' }] }],
     maintenance: { switch: true },
     ...overrides,
-  } as PlatformConfig
+  }
 }
 
 function cached(name: string, identity: string, context: Record<string, unknown>): FakeAccessory {
@@ -264,10 +264,10 @@ describe('when configured', () => {
     await settle()
 
     expect(onOf(door).read()).toBe(true)
-    expect(post.mock.calls[0]![1]).toEqual(expect.objectContaining({
+    expect(post.mock.calls[0][1]).toEqual(expect.objectContaining({
       event_action: 'trigger',
       dedup_key: 'homebridge/homebridge-example/door',
-      payload: expect.objectContaining({ summary: 'Zone Two door open', severity: 'critical' }),
+      payload: expect.objectContaining({ summary: 'Zone Two door open', severity: 'critical' }) as unknown,
     }))
     await fake.shutdown()
   })
@@ -302,27 +302,27 @@ describe('when configured', () => {
     fake.launch()
 
     const json = log.calls.find((line) => line.startsWith('info {"msg":"diagnostics.start"'))
-    expect(JSON.parse(json!.slice('info '.length)).config).toEqual(expect.objectContaining({ region: 'us', diagnosticsInterval: 30 }))
+    expect((JSON.parse(json!.slice('info '.length)) as { config: unknown }).config).toEqual(expect.objectContaining({ region: 'us', diagnosticsInterval: 30 }))
     await fake.shutdown()
   })
 
   it('pages from a HomeKit write and shows the new state', async () => {
     const { fake } = create(config())
     fake.launch()
-    const leak = fake.registered[0]!
+    const leak = fake.registered[0]
 
     await onOf(leak).write(true)
     await settle()
 
     expect(post).toHaveBeenCalledTimes(1)
-    expect(post.mock.calls[0]![1]).toEqual(expect.objectContaining({ event_action: 'trigger', dedup_key: 'homebridge/leak' }))
+    expect(post.mock.calls[0][1]).toEqual(expect.objectContaining({ event_action: 'trigger', dedup_key: 'homebridge/leak' }))
     expect(onOf(leak).read()).toBe(true)
     expect(onOf(leak).value).toBe(true)
 
-    const maintenance = fake.registered[1]!
+    const maintenance = fake.registered[1]
     await onOf(maintenance).write(true)
     expect(onOf(maintenance).read()).toBe(true)
-    expect(fake.registered[2]!.service('ContactSensor').getCharacteristic(characteristics.ContactSensorState).read()).toBe(0)
+    expect(fake.registered[2].service('ContactSensor').getCharacteristic(characteristics.ContactSensorState).read()).toBe(0)
     await fake.shutdown()
   })
 
@@ -441,7 +441,7 @@ describe('when configured', () => {
       const lockPath = join(dir, 'homebridge-pagerduty', 'instance.lock')
       const { fake, log } = create(config())
       fake.launch()
-      const leak = fake.registered[0]!
+      const leak = fake.registered[0]
       expect(onOf(leak).read()).toBe(false)
 
       writeFileSync(lockPath, JSON.stringify({ pid: process.ppid, heartbeatAt: Date.now() }))
@@ -529,7 +529,7 @@ describe('when configured', () => {
       jest.advanceTimersByTime(30_000)
       expect(log.calls).toContain('info instance lock taken')
       expect(JSON.parse(readFileSync(lockPath, 'utf8'))).toEqual(expect.objectContaining({ pid: process.pid }))
-      expect(onOf(fake.registered[0]!).read()).toBe(false)
+      expect(onOf(fake.registered[0]).read()).toBe(false)
 
       // Held now, so it checks the owner like any holder, and steps back if it lost.
       writeFileSync(lockPath, JSON.stringify({ pid: process.ppid, heartbeatAt: Date.now() }))
@@ -558,7 +558,7 @@ describe('when configured', () => {
       const lockPath = join(dir, 'homebridge-pagerduty', 'instance.lock')
       const { fake, log } = create(config())
       fake.launch()
-      const leak = fake.registered[0]!
+      const leak = fake.registered[0]
       expect(onOf(leak).read()).toBe(false)
 
       writeFileSync(lockPath, JSON.stringify({ pid: process.ppid, heartbeatAt: Date.now() }))
@@ -571,7 +571,7 @@ describe('when configured', () => {
       ])
       expect(stops).toHaveBeenCalledTimes(1)
       expect(() => onOf(leak).read()).toThrow(FakeHapStatusError)
-      expect(JSON.parse(readFileSync(lockPath, 'utf8'))).toEqual({ pid: process.ppid, heartbeatAt: expect.any(Number) })
+      expect(JSON.parse(readFileSync(lockPath, 'utf8'))).toEqual({ pid: process.ppid, heartbeatAt: expect.any(Number) as unknown })
 
       rmSync(lockPath)
       jest.advanceTimersByTime(30_000)
@@ -640,7 +640,7 @@ describe('diagnostics', () => {
     expect(log.calls.filter((line) => line.startsWith('info Diagnostics start: healthy'))).toHaveLength(1)
 
     jest.advanceTimersByTime(30_000)
-    const leak = fake.registered[0]!
+    const leak = fake.registered[0]
     await onOf(leak).write(true)
     await settle()
     jest.advanceTimersByTime(30_000)
@@ -658,7 +658,7 @@ describe('diagnostics', () => {
     post.mockImplementationOnce(() => Promise.resolve({ status: 400, body: '', headers: {} }))
     const { fake, log } = create(config({ options: { diagnosticsInterval: 30 } }))
     fake.launch()
-    const leak = fake.registered[0]!
+    const leak = fake.registered[0]
 
     await onOf(leak).write(true)
     await settle()

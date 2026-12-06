@@ -192,7 +192,7 @@ describe('validateConfig: plugin signals', () => {
   it('resolves every setting a user can change', () => {
     const patch = { enabled: false, summary: '  Cloud is down  ', severity: 'error', bypassMaintenance: true, switch: true, switchName: 'Example Cloud' }
 
-    expect(ok(settings(patch)).signalPlugins[0]!.signals[0]).toEqual({
+    expect(ok(settings(patch)).signalPlugins[0].signals[0]).toEqual({
       plugin: 'homebridge-example',
       signal: 'cloud-offline',
       enabled: false,
@@ -205,7 +205,7 @@ describe('validateConfig: plugin signals', () => {
   })
 
   it('treats a blank title and the plugin severity as no override', () => {
-    const signal = ok(settings({ summary: '  ', severity: 'plugin' })).signalPlugins[0]!.signals[0]!
+    const signal = ok(settings({ summary: '  ', severity: 'plugin' })).signalPlugins[0].signals[0]
 
     expect(signal).not.toHaveProperty('summary')
     expect(signal).not.toHaveProperty('severity')
@@ -349,7 +349,7 @@ describe('validateConfig: alerts', () => {
       alerts: [{ id: 'freezer', name: 'Freezer', summary: 's', levels: [{ severity: 'warning' }, { severity: 'critical' }] }],
     }))
 
-    expect(config.alerts[0]!.levels).toEqual([
+    expect(config.alerts[0].levels).toEqual([
       { severity: 'warning', name: 'Freezer Warning' },
       { severity: 'critical', name: 'Freezer Critical' },
     ])
@@ -584,7 +584,7 @@ describe('resolveAccessories', () => {
   it('warns once about duplicate names', () => {
     const config = resolvedConfig()
     config.maintenance.switch = false
-    config.alerts.push({ ...config.alerts[0]!, id: 'other' })
+    config.alerts.push({ ...config.alerts[0], id: 'other' })
     const warnings: string[] = []
 
     resolveAccessories(config, warnings)

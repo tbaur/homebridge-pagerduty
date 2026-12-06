@@ -219,7 +219,7 @@ describe('reconcile', () => {
 
   it('does not resend an action whose hash matches an outstanding rejection', () => {
     const first = run({ desired: [target()] })
-    const action = first.sendable[0]!
+    const action = first.sendable[0]
     const plan = run({
       desired: [target()],
       rejected: { 'alert:leak': { desiredHash: action.hash, at: 1, reason: 'HTTP 400' } },
@@ -233,7 +233,7 @@ describe('reconcile', () => {
     const first = run({ desired: [target()] })
     const plan = run({
       desired: [target({ summary: 'Fixed summary' })],
-      rejected: { 'alert:leak': { desiredHash: first.sendable[0]!.hash, at: 1, reason: 'HTTP 400' } },
+      rejected: { 'alert:leak': { desiredHash: first.sendable[0].hash, at: 1, reason: 'HTTP 400' } },
     })
 
     expect(summarize(plan)).toEqual(['trigger alert:leak critical'])
@@ -242,7 +242,7 @@ describe('reconcile', () => {
   it('labels a resolve for a removed target from its key', () => {
     const plan = run({ delivered: { 'signal:homebridge-example/sump': delivered('error', 'x') } })
 
-    expect(plan.sendable[0]!.label).toBe('homebridge-example/sump')
+    expect(plan.sendable[0].label).toBe('homebridge-example/sump')
   })
 
   it('carries what the event body needs on a trigger', () => {
