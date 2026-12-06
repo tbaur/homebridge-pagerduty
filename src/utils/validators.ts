@@ -163,7 +163,7 @@ function validateRoutingKey(
   }
   const trimmed = value.trim()
   if (!ROUTING_KEY_PATTERN.test(trimmed)) {
-    errors.push('routingKey is not a 32-character PagerDuty integration key')
+    errors.push('routingKey is not a 32-character PagerDuty integration key: copy the Integration Key of an Events API v2 integration')
     return undefined
   }
   if (trimmed !== value) {

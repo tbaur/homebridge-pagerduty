@@ -51,7 +51,7 @@ describe('validateConfig: the routing key', () => {
     const result = validateConfig(base({ routingKey: 'short-key-value' }))
 
     expect(result.status).toBe('invalid')
-    expect(result.errors).toEqual(['routingKey is not a 32-character PagerDuty integration key'])
+    expect(result.errors).toEqual(['routingKey is not a 32-character PagerDuty integration key: copy the Integration Key of an Events API v2 integration'])
     expect(JSON.stringify(result)).not.toContain('short-key-value')
   })
 

@@ -185,8 +185,8 @@ describe('when the config is invalid', () => {
 
     fake.launch()
 
-    expect(log.calls).toContain('error routingKey is not a 32-character PagerDuty integration key')
-    expect(log.calls).toContain('error platform disabled; cached accessories kept')
+    expect(log.calls).toContain('error routingKey is not a 32-character PagerDuty integration key: copy the Integration Key of an Events API v2 integration')
+    expect(log.calls).toContain('error platform disabled; cached accessories kept. Nothing pages until the settings named above are fixed and Homebridge restarts')
     expect(log.calls).not.toContain('info Platform ready')
     expect(fake.unregistered).toEqual([])
     expect(() => onOf(restored).read()).toThrow(FakeHapStatusError)
@@ -206,7 +206,7 @@ describe('a second instance', () => {
     const first = create(config())
     const second = create(config(), [], first.fake)
 
-    expect(second.log.calls).toEqual(['error a second PagerDuty platform is configured; only one is supported per Homebridge. This one is disabled'])
+    expect(second.log.calls).toEqual(['error a second PagerDuty platform is configured; only one is supported per Homebridge. This one is disabled: remove the extra PagerDuty block from config.json'])
     first.fake.launch()
     await first.fake.shutdown()
   })
