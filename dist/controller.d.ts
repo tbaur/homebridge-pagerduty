@@ -170,7 +170,10 @@ export declare class AlertController {
     private sweepClosedAlerts;
     /** The same sweep for signals, once the first read says which exist. */
     private sweepClosedRows;
-    /** Drop switch and timer state for alerts removed from config. Their delivered records stay, so they are resolved. */
+    /**
+     * Drop switch state for levels and alerts removed from config, and timers
+     * for removed alerts. Their delivered records stay, so they are resolved.
+     */
     private forgetRemovedAlerts;
     private labelFor;
     /**

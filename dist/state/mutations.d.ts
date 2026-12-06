@@ -94,6 +94,17 @@ export declare function applySignalSwitchWrite(state: PersistedState, refKey: st
     at: number;
 }): boolean;
 /**
+ * Drop level state that no configured level owns.
+ *
+ * A level removed from an alert, or one whose severity changed, leaves its
+ * last state behind. Kept, a level that was on would come back on by itself
+ * when the level is added again, and page with nobody touching a switch. A
+ * held alert keeps every level, because its levels could not be read. A
+ * resolve timer whose alert has no level left on is cleared too. Returns true
+ * when anything was dropped.
+ */
+export declare function pruneLevels(state: PersistedState, alerts: readonly ResolvedAlert[], heldIds: readonly string[]): boolean;
+/**
  * Drop remembered rows from plugins that are no longer allowed, and switch
  * state for signals that no longer have a switch.
  *
