@@ -19,15 +19,15 @@ The examples use `homebridge-example`. Use the plugin's real package name from i
 - Do not import `node:sqlite` at the top of a file. On a Node version without it, the whole plugin would fail to load.
 - Do not change the table definition in any way.
 - Do not write rows with any `plugin` value other than this plugin's package name.
-- Do not clear signals on shutdown. The conditions still exist, and the write at the next startup corrects anything that changed.
-- Do not write on a timer, or more than once per second for one signal.
+- Do not clear signals on shutdown, and do not write `active = 0` for a condition whose state the plugin does not know yet. Either one resolves a page that is still needed, and the next write opens a new one.
+- Do not write on a timer, or more than once per second for one signal. The module retries a failed write on its own.
 - Do not put a credential, token, address or person's name in a summary. Summaries are sent to PagerDuty.
 - Do not raise the plugin's `engines.node` for this feature.
 - Do not create the store unless the user turned the feature on.
 
 ## Steps
 
-If the plugin already writes signals, this is an update. Replace its copy of the module with the one in [Module to copy](#module-to-copy), and replace its setting description and README section with the ones below. Remove any test that reads or sets `PRAGMA user_version`, and add any test from [Tests](#tests) that it does not have yet. Keep the signal names as they are. Then go through [Done when](#done-when).
+If the plugin already writes signals, this is an update: follow [Upgrade this plugin](#upgrade-this-plugin) instead.
 
 1. **Read the plugin.** Find its package name, its language and module format, its `engines.node` range, where it learns that a condition started or ended, its `config.schema.json`, its tests and its README.
 2. **Choose the signals.** Report only conditions that need a person, such as a leak, a device that went offline, or a failed backup. For each one, choose:
@@ -44,6 +44,22 @@ If the plugin already writes signals, this is an update. Replace its copy of the
 6. **Add tests.** See [Tests](#tests).
 7. **Document it.** Add the section from [README section](#readme-section) to the plugin's README.
 8. **Check it end to end,** if a test Homebridge with homebridge-pagerduty is available. Set homebridge-pagerduty's `options.dryRun` to `true`, so that it logs each event it would send and pages no one. Write the signals once and restart Homebridge, then check **Allow this plugin to page** for `homebridge-example` under **Plugin Signals**, save and restart. Then trigger a condition and look for the event in the Homebridge log. After a restart, homebridge-pagerduty's startup log also lists the signals it found, in a line such as `Signals from homebridge-example: hub-offline, sump-high`.
+
+## Upgrade this plugin
+
+For a plugin that already writes signals. Give this prompt to a coding agent working in that plugin's repository:
+
+```text
+Update this plugin's homebridge-pagerduty signal support to the current module.
+
+1. Read https://github.com/tbaur/homebridge-pagerduty/blob/main/docs/SIGNALS-AGENT.md in full.
+2. Find this plugin's copy of the module: the file that contains `const INTERFACE_ID = 'signals-`. Compare its `// Module revision N.` line with the one in the module under "Module to copy". A copy without that line is revision 1.
+3. If the copy is older, replace the whole file with the module, unchanged. If the plugin's lint rules would restyle it, exempt that file from formatting rules instead of changing it.
+4. Bring the plugin up to the "Done when" list in that file. Keep every signal name as it is.
+5. Run the plugin's build, lint and tests, and report what changed.
+```
+
+An older copy keeps working until it is updated, so the update can wait for the plugin's next release.
 
 ## Specification
 
@@ -95,7 +111,8 @@ Open the store once and keep the connection.
 
 ### Writing
 
-- At startup, write every signal the plugin owns, active or not. That clears any condition that ended while Homebridge was down.
+- Write a signal as soon as the plugin knows its state, at startup or later, active or not. Never write `active = 0` as a placeholder before the state is known.
+- Once the plugin knows every signal it owns, for example after its first complete device list, call `clearExcept` with all their names. That resolves a signal for a device that was removed while Homebridge was down. A device list that failed or came back empty is not complete.
 - When a condition changes, insert or update its row, and set `updated_at`. A new summary or severity while `active` stays `1` updates the open alert, unless the user set their own message. Changing only `updated_at` does not.
 - To clear a condition, write `active = 0`. Deleting the row also clears it.
 - When a condition goes away for good, for example a device removed from the config, write `active = 0` or delete its row.
@@ -105,9 +122,14 @@ Open the store once and keep the connection.
 ## Module to copy
 
 ```ts
-import { closeSync, mkdirSync, openSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, openSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type * as Sqlite from 'node:sqlite'
+
+// homebridge-pagerduty signal writer.
+// Module revision 2. Copy this file unchanged from homebridge-pagerduty's
+// docs/SIGNALS-AGENT.md, and update it the same way. Every revision keeps
+// working with homebridge-pagerduty.
 
 export type SignalSeverity = 'info' | 'warning' | 'error' | 'critical'
 
@@ -132,6 +154,11 @@ const INTERFACE_ID = 'signals-2026-10-24'
 const STORE_FILE = 'signals.sqlite'
 const MAX_SUMMARY_LENGTH = 1024
 const CONTROL_CHARACTERS = /[\u0000-\u001F\u007F]+/g
+const SIGNAL_NAME = /^[a-z0-9._-]{1,64}$/
+const PLUGIN_NAME = /^[a-z0-9@/._-]{1,128}$/
+const SEVERITIES: readonly string[] = ['info', 'warning', 'error', 'critical']
+const FIRST_RETRY_MS = 5_000
+const LAST_RETRY_MS = 300_000
 
 // The table definition of interface signals-2026-10-24. Every writer must run
 // this exact text: the first process to run it defines the table.
@@ -150,16 +177,26 @@ const UPSERT = 'INSERT INTO signals (plugin, signal, active, severity, summary, 
   + 'ON CONFLICT (plugin, signal) DO UPDATE SET active = excluded.active, severity = excluded.severity, '
   + 'summary = excluded.summary, updated_at = excluded.updated_at'
 
+const ACTIVE_ROWS = 'SELECT signal, severity, summary FROM signals WHERE plugin = ? AND active = 1'
+
 /**
  * Writes this plugin's conditions to the homebridge-pagerduty signal store.
- * Never throws: a failure is logged once, and the next write tries again.
+ * Never throws. A write that fails is logged once and tried again on its own.
  */
 export class PagerDutySignals {
   private readonly options: PagerDutySignalsOptions
   private db: Sqlite.DatabaseSync | undefined
-  private readonly lastWritten = new Map<string, string>()
+  private opened: { dev: number; ino: number } | undefined
+  /** The state each signal should have in the store. */
+  private readonly wanted = new Map<string, SignalState>()
+  /** What is in the store for each signal, as far as this process knows. */
+  private readonly written = new Map<string, string>()
+  private readonly warned = new Set<string>()
+  private retry: ReturnType<typeof setTimeout> | undefined
+  private retryMs = FIRST_RETRY_MS
   private isDisabled = false
-  private hasWarned = false
+  /** The signals to keep, from a clearExcept that has not finished yet. */
+  private keep: Set<string> | undefined
 
   constructor(options: PagerDutySignalsOptions) {
     this.options = options
@@ -167,25 +204,134 @@ export class PagerDutySignals {
 
   /** Record a signal's current state. Skipped when nothing changed since the last write. */
   write(signal: string, state: SignalState): void {
-    const summary = state.summary.replace(CONTROL_CHARACTERS, ' ').slice(0, MAX_SUMMARY_LENGTH)
-    const fingerprint = `${state.active ? 1 : 0}|${state.severity}|${summary}`
-    if (this.isDisabled || this.lastWritten.get(signal) === fingerprint) {
-      return
-    }
     try {
-      const db = this.db ?? this.open()
-      db.prepare(UPSERT).run(this.options.plugin, signal, state.active ? 1 : 0, state.severity, summary, Date.now())
-      this.lastWritten.set(signal, fingerprint)
-      this.hasWarned = false
+      if (typeof signal !== 'string' || !SIGNAL_NAME.test(signal)) {
+        this.warnOnce(`name:${String(signal)}`, `PagerDuty signal ${String(JSON.stringify(signal)).slice(0, 80)} is not written: `
+          + 'a name is 1 to 64 lowercase letters, digits, dot, underscore or hyphen')
+        return
+      }
+      if (typeof state !== 'object' || state === null || !isSeverity(state.severity)) {
+        this.warnOnce(`state:${signal}`, `PagerDuty signal ${signal} is not written: its severity must be info, warning, error or critical`)
+        return
+      }
+      // Truthy, as revision 1 read it, so a plugin that passes 1 still pages.
+      this.wanted.set(signal, { active: Boolean(state.active), severity: state.severity, summary: cleanSummary(state.summary, signal) })
+      this.flush()
     } catch (error) {
-      this.warnOnce(`PagerDuty signal ${signal} was not written: ${error instanceof Error ? error.message : String(error)}`)
+      this.warnOnce('store', `PagerDuty signals were not written: ${messageOf(error)}`)
+    }
+  }
+
+  /**
+   * Resolve this plugin's active signals that are not listed. Call it once the
+   * plugin knows every signal it owns, for example after its first full device
+   * list, so a signal for a device removed while Homebridge was down resolves.
+   * Never creates the store.
+   */
+  clearExcept(signals: Iterable<string>): void {
+    try {
+      this.keep = new Set(signals)
+      this.flush()
+    } catch (error) {
+      this.warnOnce('store', `PagerDuty signals were not cleared: ${messageOf(error)}`)
     }
   }
 
   /** Close the connection. Call on Homebridge `shutdown`. Never clears a signal. */
   close(): void {
-    this.db?.close()
-    this.db = undefined
+    clearTimeout(this.retry)
+    this.retry = undefined
+    this.closeConnection()
+  }
+
+  /** Write every signal whose state the store does not have yet. A failure is retried on its own. */
+  private flush(): void {
+    if (this.isDisabled || !this.pluginNameIsUsable()) {
+      return
+    }
+    try {
+      if (this.keep !== undefined) {
+        this.markCleared(this.keep)
+        this.keep = undefined
+      }
+      // Nothing to write, unless the store was replaced and needs every signal again.
+      const pending = [...this.wanted].some(([signal, state]) => this.written.get(signal) !== fingerprint(state))
+      if (!pending && (this.db === undefined || this.isCurrent())) {
+        return
+      }
+      const db = this.connection()
+      const upsert = db.prepare(UPSERT)
+      for (const [signal, state] of this.wanted) {
+        if (this.written.get(signal) !== fingerprint(state)) {
+          upsert.run(this.options.plugin, signal, state.active ? 1 : 0, state.severity, state.summary, Date.now())
+          this.written.set(signal, fingerprint(state))
+        }
+      }
+      this.warned.delete('store')
+      this.retryMs = FIRST_RETRY_MS
+    } catch (error) {
+      if (!this.isDisabled) {
+        this.warnOnce('store', `PagerDuty signals were not written: ${messageOf(error)}; trying again`)
+        this.retryLater()
+      }
+    }
+  }
+
+  /** Mark this plugin's active signals that are not in `keep` as cleared, in memory and from the store. */
+  private markCleared(keep: ReadonlySet<string>): void {
+    for (const [signal, state] of this.wanted) {
+      if (!keep.has(signal) && state.active) {
+        this.wanted.set(signal, { ...state, active: false })
+      }
+    }
+    if (!existsSync(this.path())) {
+      return
+    }
+    for (const row of this.connection().prepare(ACTIVE_ROWS).all(this.options.plugin)) {
+      const { signal, severity, summary } = row
+      if (typeof signal === 'string' && !keep.has(signal) && isSeverity(severity)) {
+        this.wanted.set(signal, { active: false, severity, summary: cleanSummary(summary, signal) })
+      }
+    }
+  }
+
+  /** The table accepts only a lowercase package name. Anything else would fail every write, so turn off once. */
+  private pluginNameIsUsable(): boolean {
+    const { plugin } = this.options
+    if (typeof plugin === 'string' && PLUGIN_NAME.test(plugin)) {
+      return true
+    }
+    this.isDisabled = true
+    this.warnOnce('plugin', `PagerDuty signals are off: ${String(JSON.stringify(plugin)).slice(0, 80)} is not an npm package name`)
+    return false
+  }
+
+  /** True while the open connection is still on the file at the store's path. */
+  private isCurrent(): boolean {
+    const now = statSync(this.path(), { throwIfNoEntry: false })
+    return this.db !== undefined && now !== undefined && now.dev === this.opened?.dev && now.ino === this.opened.ino
+  }
+
+  private retryLater(): void {
+    if (this.retry !== undefined || this.isDisabled) {
+      return
+    }
+    this.retry = setTimeout(() => {
+      this.retry = undefined
+      this.flush()
+    }, this.retryMs)
+    this.retry.unref()
+    this.retryMs = Math.min(this.retryMs * 2, LAST_RETRY_MS)
+  }
+
+  /** The open connection, reopened when the file was deleted or replaced, which rewrites every signal. */
+  private connection(): Sqlite.DatabaseSync {
+    if (this.db !== undefined && this.isCurrent()) {
+      return this.db
+    }
+    this.closeConnection()
+    this.written.clear()
+    return this.open()
   }
 
   private open(): Sqlite.DatabaseSync {
@@ -195,11 +341,12 @@ export class PagerDutySignals {
       ? process.getBuiltinModule('node:sqlite') as typeof Sqlite | undefined
       : undefined
     if (sqlite === undefined) {
-      this.disable('PagerDuty signals need Node 22.13 or later; not writing signals')
+      this.isDisabled = true
+      this.warnOnce('store', 'PagerDuty signals need Node 22.13 or later; not writing signals')
+      throw new Error('node:sqlite is not available')
     }
-    const dir = join(this.options.storagePath, STORE_DIR, INTERFACE_ID)
-    const file = join(dir, STORE_FILE)
-    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    const file = this.path()
+    mkdirSync(join(this.options.storagePath, STORE_DIR, INTERFACE_ID), { recursive: true, mode: 0o700 })
     closeSync(openSync(file, 'a', 0o600))
     const db = new sqlite.DatabaseSync(file)
     try {
@@ -209,23 +356,51 @@ export class PagerDutySignals {
       db.close()
       throw error
     }
+    const stats = statSync(file)
     this.db = db
+    this.opened = { dev: stats.dev, ino: stats.ino }
     return db
   }
 
-  private disable(message: string): never {
-    this.isDisabled = true
-    this.hasWarned = false
-    this.warnOnce(message)
-    throw new Error(message)
+  private closeConnection(): void {
+    try {
+      this.db?.close()
+    } catch {
+      // Already closed. Nothing is lost: the next write opens it again.
+    }
+    this.db = undefined
+    this.opened = undefined
   }
 
-  private warnOnce(message: string): void {
-    if (!this.hasWarned) {
-      this.hasWarned = true
+  private path(): string {
+    return join(this.options.storagePath, STORE_DIR, INTERFACE_ID, STORE_FILE)
+  }
+
+  private warnOnce(key: string, message: string): void {
+    if (!this.warned.has(key)) {
+      this.warned.add(key)
       this.options.log.warn(message)
     }
   }
+}
+
+/** Control characters become spaces and the text is capped; empty text becomes the signal name. */
+function cleanSummary(summary: unknown, signal: string): string {
+  const text = typeof summary === 'string' ? summary.replace(CONTROL_CHARACTERS, ' ') : ''
+  const capped = text.length > MAX_SUMMARY_LENGTH ? text.slice(0, MAX_SUMMARY_LENGTH).replace(/[\uD800-\uDBFF]$/, '') : text
+  return capped.length > 0 ? capped : signal
+}
+
+function fingerprint(state: SignalState): string {
+  return `${state.active ? 1 : 0}|${state.severity}|${state.summary}`
+}
+
+function isSeverity(value: unknown): value is SignalSeverity {
+  return typeof value === 'string' && SEVERITIES.includes(value)
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
 }
 ```
 
@@ -233,9 +408,14 @@ What the module handles for you:
 
 - **It opens the store on the first write,** so a plugin with the setting off never creates the file.
 - **It skips a write when nothing changed** since the last write of that signal. Call `write` freely, for example on every device update.
-- **It never throws.** A failed write logs one `warn` and is tried again at the next change.
+- **It never throws, and it retries.** A failed write logs one `warn` and is tried again on its own, with a growing wait, until it succeeds or `close` is called.
+- **It checks what it is given.** A bad signal name or severity logs a `warn` naming that signal, and that signal is not written. An empty summary is replaced by the signal name.
+- **It notices a deleted or replaced store,** and writes every signal's current state into the new one.
 - **It turns itself off,** with one `warn`, on a Node version without `node:sqlite`.
 - **It cleans the summary.** Control characters such as newlines become spaces, and the summary is capped at 1024 characters.
+- **`clearExcept` resolves what the plugin no longer owns.** It never creates the store.
+
+The first lines of the module name its revision. homebridge-pagerduty keeps reading what every revision writes for as long as it reads `signals-2026-10-24`, so an older copy keeps working. A newer revision fixes bugs in the older ones, so update when you can: see [Upgrade this plugin](#upgrade-this-plugin).
 
 In TypeScript, the `node:sqlite` types come from `@types/node` 22.13 or later. If the plugin's `@types/node` is older, raise it in `devDependencies` only.
 
@@ -279,11 +459,14 @@ this.signals = config.pagerdutySignals === true
   ? new PagerDutySignals({ plugin: 'homebridge-example', storagePath: api.user.storagePath(), log })
   : undefined
 
-api.on('didFinishLaunching', () => {
-  // After the plugin knows the current state of every condition,
-  // write each signal once, active or not.
-  this.signals?.write('sump-high', { active: sumpIsHigh, severity: 'error', summary: 'Sump water level is high' })
-})
+// Once the plugin knows the state of a condition, at startup or later:
+this.signals?.write('sump-high', { active: sumpIsHigh, severity: 'error', summary: 'Sump water level is high' })
+
+// Once the plugin knows every signal it owns, for example after its first
+// complete device list. Pass every name, the fixed ones too. The device part
+// must follow the name rules: lowercase letters, digits, dot, underscore or
+// hyphen, with the whole name at most 64 characters.
+this.signals?.clearExcept(['hub-offline', ...devices.map((device) => `sump-high.${device.id.toLowerCase()}`)])
 
 // Wherever the plugin learns that a condition changed:
 this.signals?.write('sump-high', { active: sumpIsHigh, severity: 'error', summary: 'Sump water level is high' })
@@ -313,16 +496,15 @@ homebridge-pagerduty support is enabled (sump-high, hub-offline)
 
 ## Tests
 
-Use the plugin's test framework. Run each test against a real SQLite file in a temporary directory, and skip the tests that need `node:sqlite` on a Node version without it.
+Use the plugin's test framework. Run each test against a real SQLite file in a temporary directory, and skip the tests that need `node:sqlite` on a Node version without it. homebridge-pagerduty tests the module itself, so these tests check the plugin's use of it:
 
-1. A write creates `homebridge-pagerduty/` and `homebridge-pagerduty/signals-2026-10-24/` with mode `0700`, and `signals-2026-10-24/signals.sqlite` with mode `0600`.
-2. A row read back through a separate `DatabaseSync` connection has the expected `plugin`, `signal`, `active`, `severity` and `summary`.
-3. Writing the same state twice does not change `updated_at`.
-4. A summary with a newline is stored with a space in its place.
-5. With `process.getBuiltinModule` replaced by a function that returns `undefined`, nothing is created, and the plugin logs exactly one `warn`.
-6. With the setting off, no directory or file is created.
-7. The plugin calls `write` for every signal at startup, and `close` on shutdown.
-8. With the setting on, startup logs `homebridge-pagerduty support is enabled` once, and the line names every signal. With the setting off, it does not log that line. A retried startup does not log it again.
+- A write creates `homebridge-pagerduty/` and `homebridge-pagerduty/signals-2026-10-24/` with mode `0700`, and `signals-2026-10-24/signals.sqlite` with mode `0600`.
+- A row read back through a separate `DatabaseSync` connection has the expected `plugin`, `signal`, `active`, `severity` and `summary`.
+- With `process.getBuiltinModule` replaced by a function that returns `undefined`, nothing is created, and the plugin logs exactly one `warn`.
+- With the setting off, no directory or file is created.
+- Each signal is written once the plugin knows its state, and not before. `close` is called on shutdown, and nothing is written there.
+- If the plugin's signal names include a device, `clearExcept` is called with every name once the device list is complete, and not after a failed or empty list.
+- With the setting on, startup logs `homebridge-pagerduty support is enabled` once, and the line names every signal. With the setting off, it does not log that line. A retried startup does not log it again.
 
 ## README section
 
@@ -348,8 +530,9 @@ Each condition below then opens a PagerDuty alert while it is present, and resol
 
 - [ ] The setting exists, is off by default, and nothing touches the store while it is off.
 - [ ] The setting shows in Homebridge's settings screen. If `config.schema.json` has a `layout` array, `pagerdutySignals` is listed in it.
-- [ ] The module is copied unchanged, and `node:sqlite` is not imported anywhere else.
-- [ ] Every signal is written once at startup, and again whenever it changes.
+- [ ] The module is copied unchanged, its revision line matches the one in this file, and `node:sqlite` is not imported anywhere else. If the plugin's lint rules would restyle it, the file is exempt from formatting rules only.
+- [ ] Every signal is written once its state is known, and again whenever it changes. Nothing is written as inactive before its state is known.
+- [ ] If signal names include a device, `clearExcept` is called with every name once the device list is complete.
 - [ ] With the setting on, startup logs `homebridge-pagerduty support is enabled` once, with every signal named, before the first operation that can fail. With the setting off, it does not log that line.
 - [ ] `close` is called on shutdown, and no signal is cleared there.
 - [ ] The tests above pass, and the plugin's existing tests and lint still pass.

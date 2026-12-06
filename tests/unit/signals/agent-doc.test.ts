@@ -16,7 +16,7 @@
  * may fix a revision 1 bug without the suite holding the old copies to the fix.
  */
 
-import { type Dirent, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, type Dirent, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -310,5 +310,199 @@ describe.each(REVISIONS)('the module published as $identifier revision $revision
 
     expect(readdirSync(storagePath)).toEqual([])
     expect(warnings).toEqual([])
+  })
+})
+
+/** What revision 2 added. A later revision keeps all of it. */
+interface CurrentWriter extends Writer {
+  clearExcept(signals: Iterable<string>): void
+}
+
+describe.each(REVISIONS.filter((entry) => entry.revision >= 2))('the fixes published in $identifier revision $revision', (revision) => {
+  const { identifier } = revision
+  let buildDir: string
+  let modulePath: string
+  let storagePath: string
+  let warnings: string[]
+
+  beforeAll(() => {
+    buildDir = mkdtempSync(join(tmpdir(), 'pd-signal-module-'))
+    modulePath = compileModule(revisionSource(revision), buildDir).modulePath
+  })
+
+  afterAll(() => {
+    rmSync(buildDir, { recursive: true, force: true })
+  })
+
+  beforeEach(() => {
+    storagePath = mkdtempSync(join(tmpdir(), 'pd-signal-storage-'))
+    warnings = []
+  })
+
+  afterEach(() => {
+    jest.useRealTimers()
+    rmSync(storagePath, { recursive: true, force: true })
+  })
+
+  function storePath(): string {
+    return join(storagePath, DATA_DIR_NAME, identifier, SIGNAL_STORE_FILE_NAME)
+  }
+
+  function newWriter(): CurrentWriter {
+    const loaded = require(modulePath) as { PagerDutySignals: new (options: unknown) => CurrentWriter }
+    return new loaded.PagerDutySignals({ plugin: PLUGIN, storagePath, log: { warn: (message: string) => warnings.push(message) } })
+  }
+
+  /** `<signal> <active> <summary>` for every row, read straight from the file. */
+  function rows(): string[] {
+    const sqlite = process.getBuiltinModule('node:sqlite')
+    const db = new sqlite.DatabaseSync(storePath())
+    try {
+      return db.prepare('SELECT signal, active, summary FROM signals ORDER BY signal').all()
+        .map((row) => `${String(row.signal)} ${String(row.active)} ${String(row.summary)}`)
+    } finally {
+      db.close()
+    }
+  }
+
+  it('retries a write that failed while another writer held the store', () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate', 'clearImmediate'] })
+    const writer = newWriter()
+    writer.write('init', { active: false, severity: 'info', summary: 'Started' })
+    const sqlite = process.getBuiltinModule('node:sqlite')
+    const other = new sqlite.DatabaseSync(storePath())
+    other.exec('BEGIN IMMEDIATE')
+
+    writer.write('sump-high', { active: true, severity: 'error', summary: 'Sump water level is high' })
+    other.exec('COMMIT')
+    other.close()
+    expect(rows()).toEqual(['init 0 Started'])
+    expect(warnings).toHaveLength(1)
+
+    jest.advanceTimersByTime(5_000)
+    writer.close()
+
+    expect(rows()).toEqual(['init 0 Started', 'sump-high 1 Sump water level is high'])
+  })
+
+  it('warns once for each signal it cannot write, naming it, and writes the rest', () => {
+    const writer = newWriter()
+    writer.write('Bad Name', { active: true, severity: 'critical', summary: 'x' })
+    writer.write('door', { active: true, severity: 'urgent' as SignalState['severity'], summary: 'Door open' })
+    writer.write('Bad Name', { active: true, severity: 'critical', summary: 'x' })
+    writer.write('leak', { active: true, severity: 'critical', summary: 'Leak' })
+    writer.close()
+
+    expect(warnings).toHaveLength(2)
+    expect(warnings[0]).toContain('"Bad Name"')
+    expect(warnings[1]).toContain('door')
+    expect(rows()).toEqual(['leak 1 Leak'])
+  })
+
+  it('writes the signal name for an empty or missing summary, and never throws', () => {
+    const writer = newWriter()
+    writer.write('door', { active: true, severity: 'warning', summary: '' })
+    expect(() => writer.write('window', { active: true, severity: 'warning' } as SignalState)).not.toThrow()
+    expect(() => writer.write('gate', undefined as unknown as SignalState)).not.toThrow()
+    expect(() => writer.write(42 as unknown as string, { active: true, severity: 'warning', summary: 'x' })).not.toThrow()
+    writer.write('leak', { active: true, severity: 'critical', summary: 'Leak' })
+    writer.close()
+
+    expect(rows()).toEqual(['door 1 door', 'leak 1 Leak', 'window 1 window'])
+    expect(warnings).toHaveLength(2)
+    expect(warnings[0]).toContain('gate')
+    expect(warnings[1]).toContain('42')
+  })
+
+  it('reads active as revision 1 did, so a truthy value from JavaScript still pages', () => {
+    const writer = newWriter()
+    writer.write('leak', { active: 1 as unknown as boolean, severity: 'critical', summary: 'Leak' })
+    writer.write('door', { active: 0 as unknown as boolean, severity: 'warning', summary: 'Door' })
+    writer.close()
+
+    expect(rows()).toEqual(['door 0 Door', 'leak 1 Leak'])
+  })
+
+  it('turns itself off with one warning when the plugin name is not a package name, and creates nothing', () => {
+    const loaded = require(modulePath) as { PagerDutySignals: new (options: unknown) => CurrentWriter }
+    const writer = new loaded.PagerDutySignals({ plugin: 'Homebridge-Example', storagePath, log: { warn: (message: string) => warnings.push(message) } })
+    writer.write('leak', { active: true, severity: 'critical', summary: 'Leak' })
+    writer.write('door', { active: true, severity: 'warning', summary: 'Door' })
+    writer.close()
+
+    expect(warnings).toEqual(['PagerDuty signals are off: "Homebridge-Example" is not an npm package name'])
+    expect(readdirSync(storagePath)).toEqual([])
+  })
+
+  it('retries a clearExcept that could not read the store', () => {
+    if (process.platform === 'win32') {
+      return
+    }
+    const before = newWriter()
+    before.write('stale.monitor-1', { active: true, severity: 'warning', summary: 'Monitor 1 stale' })
+    before.close()
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate', 'clearImmediate'] })
+    chmodSync(storePath(), 0o000)
+
+    const after = newWriter()
+    after.clearExcept([])
+    chmodSync(storePath(), 0o600)
+    expect(rows()).toEqual(['stale.monitor-1 1 Monitor 1 stale'])
+
+    jest.advanceTimersByTime(5_000)
+    after.close()
+
+    expect(rows()).toEqual(['stale.monitor-1 0 Monitor 1 stale'])
+    expect(warnings).toHaveLength(1)
+  })
+
+  it('writes every signal again into a store that was deleted while it ran', () => {
+    const writer = newWriter()
+    writer.write('leak', { active: true, severity: 'critical', summary: 'Leak' })
+    rmSync(join(storagePath, DATA_DIR_NAME), { recursive: true })
+
+    writer.write('door', { active: true, severity: 'warning', summary: 'Door open' })
+    writer.close()
+
+    expect(rows()).toEqual(['door 1 Door open', 'leak 1 Leak'])
+  })
+
+  it('resolves, after a restart, the signals the plugin no longer owns', () => {
+    const before = newWriter()
+    before.write('stale.monitor-1', { active: true, severity: 'warning', summary: 'Monitor 1 stale' })
+    before.write('stale.monitor-2', { active: true, severity: 'warning', summary: 'Monitor 2 stale' })
+    before.close()
+
+    const after = newWriter()
+    after.write('stale.monitor-2', { active: true, severity: 'warning', summary: 'Monitor 2 stale' })
+    after.clearExcept(['stale.monitor-2', 'auth-failed'])
+    after.close()
+
+    expect(rows()).toEqual(['stale.monitor-1 0 Monitor 1 stale', 'stale.monitor-2 1 Monitor 2 stale'])
+    expect(warnings).toEqual([])
+  })
+
+  it('never creates the store from clearExcept', () => {
+    const writer = newWriter()
+    writer.clearExcept([])
+    writer.close()
+
+    expect(readdirSync(storagePath)).toEqual([])
+  })
+
+  it('without node:sqlite, warns once and creates nothing', () => {
+    const original = process.getBuiltinModule
+    process.getBuiltinModule = (() => undefined) as typeof process.getBuiltinModule
+    try {
+      const writer = newWriter()
+      writer.write('leak', { active: true, severity: 'critical', summary: 'Leak' })
+      writer.write('door', { active: true, severity: 'warning', summary: 'Door open' })
+      writer.close()
+    } finally {
+      process.getBuiltinModule = original
+    }
+
+    expect(warnings).toHaveLength(1)
+    expect(readdirSync(storagePath)).toEqual([])
   })
 })

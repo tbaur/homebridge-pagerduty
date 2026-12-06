@@ -9,7 +9,8 @@
  * The reference writer from docs/SIGNALS.md, runnable.
  *
  * Self-contained on purpose: a plugin that writes signals must not depend on
- * homebridge-pagerduty (writer rule 7), so this file is what an author copies.
+ * homebridge-pagerduty (see "For plugin developers" in docs/SIGNALS.md), so
+ * this file is what an author copies.
  * The schema below is the published text, and a test asserts the two match.
  *
  * Usage:
@@ -51,7 +52,15 @@ const UPSERT = 'INSERT INTO signals (plugin, signal, active, severity, summary, 
  * @returns {import('node:sqlite').DatabaseSync}
  */
 function openStore(storageDir) {
-  const { DatabaseSync } = process.getBuiltinModule('node:sqlite')
+  // Loaded here, not at the top of the file, so a plugin that copies this
+  // still loads on a Node version without node:sqlite.
+  const sqlite = typeof process.getBuiltinModule === 'function'
+    ? process.getBuiltinModule('node:sqlite')
+    : undefined
+  if (sqlite === undefined) {
+    throw new Error('the signal store needs Node 22.13 or later')
+  }
+  const { DatabaseSync } = sqlite
   const dir = path.join(storageDir, STORE_DIR, INTERFACE_ID)
   const file = path.join(dir, STORE_FILE)
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
