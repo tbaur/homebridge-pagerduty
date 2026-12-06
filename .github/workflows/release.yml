@@ -29,6 +29,9 @@ jobs:
   release-please:
     name: Prepare release
     runs-on: ubuntu-latest
+    # Both jobs finish in about a minute. The limits stop a hung step from
+    # holding a runner for GitHub's default of six hours.
+    timeout-minutes: 10
     permissions:
       contents: write        # create release commits, tags, and GitHub releases
       pull-requests: write    # open/update the Release PR
@@ -49,6 +52,7 @@ jobs:
     needs: release-please
     if: needs.release-please.outputs.release_created == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       id-token: write        # OIDC trusted publishing + npm provenance
