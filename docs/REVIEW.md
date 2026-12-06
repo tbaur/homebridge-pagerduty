@@ -45,7 +45,7 @@ This document summarizes how the plugin handles security, reliability, maintaina
 | **Test coverage** | ✅ | 90% gate on statements, branches, functions and lines. The reconciler is tested table-driven, the reader against real SQLite including a child-process writer, and the HTTP client against a loopback server |
 | **Code organization** | ✅ | `state/` (model, desired, reconcile, mutations, store), `delivery/`, `signals/`, `devices/`, `diagnostics/`, `utils/` |
 | **Dependencies** | ✅ | None at runtime. HTTPS and SQLite come from Node |
-| **Signal store interface** | ✅ | Versioned by an interface identifier in the store's path, separate from the package version. The module published for each identifier is frozen in `tests/fixtures` and run against the reader. Within one identifier the reader only becomes more accepting, and only a major release stops reading one. See [DEVELOPMENT.md](../DEVELOPMENT.md#signal-store-interface) |
+| **Signal store interface** | ✅ | Versioned by an interface identifier in the store's path, separate from the package version. Every revision of the module published for an identifier is frozen in `tests/fixtures` and run against the reader. Within one identifier the reader only becomes more accepting, and only a major release stops reading one. See [DEVELOPMENT.md](../DEVELOPMENT.md#signal-store-interface) |
 
 ## Serviceability
 
