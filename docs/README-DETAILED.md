@@ -13,7 +13,6 @@ The [README](../README.md) covers installation and setup. This page covers every
 - [Reading the log](#reading-the-log)
 - [Troubleshooting](#troubleshooting)
 - [Security](#security)
-- [Quality](#quality)
 - [More](#more)
 
 ## Scope
@@ -115,7 +114,7 @@ For every alert, the plugin saves two things to disk: what should be true, based
 - **Outage:** nothing is queued. When PagerDuty answers again, the plugin sends the current state. The recovery line counts alerts that opened and closed while PagerDuty was unreachable and were never sent.
 - **Only an accepted event counts:** an alert is recorded as open in PagerDuty only after PagerDuty accepts it. What is recorded is what was sent, so a severity raised while a request was in flight is still sent afterwards.
 - **Rejected events:** a `400`, `413` or `422` means the event itself is wrong. PagerDuty's reason is logged, the delivery sensor opens, and the same event is not sent again. The alert is retried once it changes, after an upgrade, or after the key, region or source changes.
-- **Retries:** network errors and server errors retry after a random wait of up to 5 seconds, and the longest wait doubles to 5 minutes. Rate limits wait at least 30 seconds, doubling to 5 minutes, and honor `Retry-After` up to 15 minutes. Any other `4xx` is retried the same way as a rate limit, because PagerDuty does not send one and it more likely comes from something in front of PagerDuty. [EVENTS-API.md](EVENTS-API.md#status-handling) has the detail.
+- **Retries:** network errors, server errors, rate limits and any `4xx` that PagerDuty does not send are retried on their own, waiting longer each time. [Status handling](EVENTS-API.md#status-handling) gives each wait.
 - **Send order:** resolves go first, then new alerts and severity raises, then summary updates, and a [flapping](#flapping) alert waits.
 - **A lost state file:** if the state file cannot be parsed, it is moved aside, and the plugin sends a resolve for every alert that should be closed. A resolve for an alert that is not open is harmless. Any other read error, such as a permission problem, stops the platform instead, so the problem is visible.
 - **An invalid alert entry is held.** Its switch, its saved state and any open PagerDuty alert stay exactly as they were until the entry is fixed. A typo in a summary cannot resolve a live incident or delete a tile.
@@ -281,7 +280,7 @@ Only one `PagerDuty` platform is supported per Homebridge. A second block in the
 
 | Line | Level | Meaning |
 | --- | --- | --- |
-| `Starting v2.0.0: region US, source homebridge, plugins allowed 2` | info | Startup has begun. `(dry run: nothing is sent)` follows the version in dry-run mode. The count of allowed plugins appears when there are any |
+| `Starting vX.Y.Z: region US, source homebridge, plugins allowed 2` | info | Startup has begun. `(dry run: nothing is sent)` follows the version in dry-run mode. The count of allowed plugins appears when there are any |
 | `Alert switch: freezer (warning, critical)` | info | One line for each alert at startup: its `id` and the severity of each level. The PagerDuty message is not logged. `; new` joins the brackets when its switches were added on this start (or `; new Freezer Critical` when only some were), and `; renamed Freezer Critical to Chest Freezer Critical` when the accessory prefix changed |
 | `Signals from homebridge-example: flood, sump-high; muted: flood` | info | One line for each plugin that writes signals or is allowed, with the signal names it has written. `none written yet` means it has written nothing so far. `not allowed, so nothing is paged` means you have not allowed it. `muted: ...` lists signals with Page for this signal turned off |
 | `Signal switch: Sump (new) for homebridge-example/sump-high` | info | A signal switch, at startup, with the signal it follows |
@@ -376,19 +375,9 @@ The integration key lives in the Homebridge config file, like every Homebridge c
 
 Allowing a plugin is not authentication. See [SIGNALS.md](SIGNALS.md#security) and [SECURITY.md](../SECURITY.md).
 
-## Quality
-
-- Strict TypeScript with `noUncheckedIndexedAccess`, type-aware lint, and lint that fails on warnings. The JavaScript scripts are type-checked too
-- A Jest suite with a 90% coverage gate on statements, branches, functions and lines
-- The decision logic is a pure function, tested directly against every behavior on this page
-- The signal store is tested against real SQLite files, including writes from a separate process and a file replaced while open
-- The module in [SIGNALS-AGENT.md](SIGNALS-AGENT.md) is compiled and run against the reader in the test suite
-- No runtime dependencies
-
 ## More
 
 - [README](../README.md)
-- [Features](FEATURES.md)
 - [Signal store](SIGNALS.md)
 - [Signal store for coding agents](SIGNALS-AGENT.md)
 - [Events API reference](EVENTS-API.md)

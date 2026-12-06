@@ -55,7 +55,7 @@ A signal that an allowed plugin starts writing after you saved the settings page
 - While a signal is active, its PagerDuty alert is open. When it clears, the alert resolves. A new summary or severity while it stays active updates that alert. A write that changes only `updated_at` does not.
 - While the maintenance switch is on, new pages are held unless the signal has Page During Maintenance. If the signal is still active when maintenance ends, the page is sent then.
 - If you turn off Page for this signal, or uncheck Allow this plugin to page, anything it had open resolves.
-- If a signal pages 5 times in 10 minutes, its next new page or title update waits until that slows down, and then its current state is sent. A higher severity and a resolve always go out at once. This stops one flapping condition from delaying everyone else's pages.
+- If a signal [flaps](README-DETAILED.md#flapping), its next new page or title update waits until that slows down, and then its current state is sent. A higher severity and a resolve always go out at once. This stops one flapping condition from delaying everyone else's pages.
 - If a hand edit leaves a plugin's settings unreadable, such as `"allow": "true"` in quotes, its signals are held: nothing they had open resolves, their switches stay, and nothing is sent for them until the setting is fixed. If only one signal's settings are unreadable, that signal keeps paging, and only its switch is kept as it is. `null` counts as not set. The log names each entry.
 
 ### Signal switches
@@ -160,50 +160,10 @@ What your plugin does:
 
 ### Code to copy
 
-[`scripts/reference-writer.js`](../scripts/reference-writer.js) is a complete writer that you can run, with no dependencies. This is its core:
+There are two, and both write the same rows:
 
-```js
-const fs = require('node:fs')
-const path = require('node:path')
-
-// The whole table definition above, unchanged, including the PRAGMA line.
-const SCHEMA = `PRAGMA journal_mode = WAL;
-CREATE TABLE IF NOT EXISTS signals (
-  ...
-) STRICT;`
-
-function openStore(storageDir) {
-  // Loaded here, not at the top of the file, so the plugin still loads on a
-  // Node version without node:sqlite.
-  const sqlite = process.getBuiltinModule?.('node:sqlite')
-  if (sqlite === undefined) {
-    throw new Error('the signal store needs Node 22.13 or later')
-  }
-  const dir = path.join(storageDir, 'homebridge-pagerduty', 'signals-2026-10-24')
-  const file = path.join(dir, 'signals.sqlite')
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
-  fs.closeSync(fs.openSync(file, 'a', 0o600))
-  const db = new sqlite.DatabaseSync(file)
-  try {
-    db.exec('PRAGMA busy_timeout = 1000')
-    db.exec(SCHEMA)
-    return db
-  } catch (error) {
-    db.close()
-    throw error
-  }
-}
-
-function writeSignal(db, { plugin, signal, active, severity, summary }) {
-  db.prepare(
-    'INSERT INTO signals (plugin, signal, active, severity, summary, updated_at) VALUES (?, ?, ?, ?, ?, ?) '
-    + 'ON CONFLICT (plugin, signal) DO UPDATE SET active = excluded.active, severity = excluded.severity, '
-    + 'summary = excluded.summary, updated_at = excluded.updated_at',
-  ).run(plugin, signal, active ? 1 : 0, severity, summary, Date.now())
-}
-```
-
-In a plugin, pass `api.user.storagePath()` as `storageDir`. The reference writer has the full `SCHEMA` text, ready to copy.
+- **[SIGNALS-AGENT.md](SIGNALS-AGENT.md#module-to-copy)** has the module that plugins use, in TypeScript. It retries a failed write and resolves signals the plugin no longer owns. Copy it unchanged.
+- **[`scripts/reference-writer.js`](../scripts/reference-writer.js)** is the smallest complete writer, with no dependencies, runnable from a terminal. In a plugin, pass `api.user.storagePath()` as its `storageDir`.
 
 ### Try it from a terminal
 
@@ -223,7 +183,7 @@ The first command opens an alert, and the second resolves it.
 - **It also reads the names and summaries of every plugin's signals,** for the settings screen. That text is only ever a field's starting value.
 - **Only a change to `active`, `severity` or `summary` sends anything.** A new `updated_at` on its own does not, and neither does a new `summary` once the user has set their own PagerDuty Message for that signal.
 - **A row that fails validation is ignored,** with a `debug` log line. A summary longer than PagerDuty accepts is cut to fit, not ignored.
-- **A read error never resolves an alert.** If the file is missing, locked or damaged, the last rows read stay in force. The plugin logs a `warn` at most once an hour, and its delivery sensor opens after 5 minutes. A locked store is normal for a moment, so it logs its first `warn` only once it has been locked for 5 minutes.
+- **A read error never resolves an alert.** If the file is missing, locked or damaged, the last rows read stay in force. The plugin logs a `warn` at most once an hour, and its [delivery sensor](README-DETAILED.md#delivery-sensor) opens if the store stays unreadable. A locked store is normal for a moment, so it logs its first `warn` only when the sensor opens.
 - **One bad row cannot stop the others.** A value too large for a JavaScript number, such as `updated_at` in nanoseconds, is read without failing the poll.
 - **A replaced file is noticed.** The plugin checks the file's device and inode numbers on every poll, and reopens the file when they change.
 - **Your values are escaped and length-capped** before they reach a log line.
