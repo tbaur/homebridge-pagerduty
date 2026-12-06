@@ -77,6 +77,10 @@ export declare class SignalReader {
      */
     private prepareRows;
     private read;
-    /** Owner-only on POSIX systems, for the main file and SQLite's two side files. */
+    /**
+     * Owner-only on POSIX systems: the store's folder, the main file and
+     * SQLite's two side files, which exist only while a connection is open.
+     * Only the store's own folder: its parent is the state store's to tighten.
+     */
     private tightenModes;
 }

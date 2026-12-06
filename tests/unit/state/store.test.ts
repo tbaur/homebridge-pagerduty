@@ -9,7 +9,8 @@
  * leaves an incident open with nothing left that knows about it.
  */
 
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import fs from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -93,6 +94,37 @@ describe('StateStore', () => {
     const store = new StateStore({ path: dir, log: fakeLogger(), persistDelivery: true })
 
     expect(() => store.load()).toThrow(StateUnreadableError)
+  })
+
+  it('tightens its directory when it finds it open to other users', () => {
+    if (process.platform === 'win32') {
+      return
+    }
+    const folder = join(dir, 'homebridge-pagerduty')
+    mkdirSync(folder, { mode: 0o755 })
+    chmodSync(folder, 0o755)
+    const log = fakeLogger()
+
+    new StateStore({ path: join(folder, 'state.json'), log, persistDelivery: true }).load()
+
+    expect(statSync(folder).mode & 0o777).toBe(0o700)
+    expect(log.lines('info')).toContain(`tightened ${folder} to owner-only`)
+  })
+
+  it('logs a directory mode it cannot change at debug, and still loads', () => {
+    if (process.platform === 'win32') {
+      return
+    }
+    const folder = join(dir, 'homebridge-pagerduty')
+    mkdirSync(folder, { mode: 0o755 })
+    chmodSync(folder, 0o755)
+    const log = fakeLogger()
+    jest.spyOn(fs, 'chmodSync').mockImplementation(() => {
+      throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' })
+    })
+
+    expect(new StateStore({ path: join(folder, 'state.json'), log, persistDelivery: true }).load().outcome).toBe('fresh')
+    expect(log.lines('debug')).toContain(`could not tighten ${folder}: operation not permitted (EPERM)`)
   })
 
   it('creates its directory owner-only on first run', () => {

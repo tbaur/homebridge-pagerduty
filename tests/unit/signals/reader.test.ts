@@ -10,7 +10,8 @@
  */
 
 import { execFileSync } from 'node:child_process'
-import { chmodSync, mkdtempSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import fs from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
@@ -264,6 +265,40 @@ describe('SignalReader', () => {
 
     expect(statSync(path).mode & 0o777).toBe(0o600)
     expect(log.lines('info')).toContain(`tightened ${path} to owner-only`)
+  })
+
+  it('tightens the store folder that other users can reach', () => {
+    if (process.platform === 'win32') {
+      return
+    }
+    const folder = join(dir, 'signals-2026-10-24')
+    mkdirSync(folder, { mode: 0o755 })
+    chmodSync(folder, 0o755)
+    const log = fakeLogger()
+
+    reader({ path: join(folder, 'signals.sqlite'), log }).create()
+
+    expect(statSync(folder).mode & 0o777).toBe(0o700)
+    expect(log.lines('info')).toContain(`tightened ${folder} to owner-only`)
+  })
+
+  it('logs a mode it cannot change at debug, and still opens the store', () => {
+    if (process.platform === 'win32') {
+      return
+    }
+    const folder = join(dir, 'signals-2026-10-24')
+    mkdirSync(folder, { mode: 0o755 })
+    chmodSync(folder, 0o755)
+    const log = fakeLogger()
+    jest.spyOn(fs, 'chmodSync').mockImplementation(() => {
+      throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' })
+    })
+
+    const subject = reader({ path: join(folder, 'signals.sqlite'), log })
+    subject.create()
+
+    expect(log.lines('debug')).toContain(`could not tighten ${folder}: operation not permitted (EPERM)`)
+    expect(subject.poll().kind).toBe('rows')
   })
 
   it('leaves modes alone on Windows', () => {

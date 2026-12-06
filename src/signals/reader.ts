@@ -22,7 +22,7 @@
  *   replaced, and an old connection would keep reading the deleted one.
  */
 
-import { chmodSync, closeSync, mkdirSync, openSync, statSync } from 'node:fs'
+import { closeSync, mkdirSync, openSync, statSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
 
@@ -37,6 +37,7 @@ import {
 } from '../settings'
 import type { CatalogEntry, PluginLogger, SignalRow } from '../types'
 import { describeError, errorCode } from '../utils/errors'
+import { tightenToOwner } from '../utils/private-mode'
 import { SIGNAL_SCHEMA_SQL, validateCatalogEntry, validateRow } from './schema'
 
 /** The part of `node:sqlite` this file uses. */
@@ -210,19 +211,24 @@ export class SignalReader {
     return { kind: 'rows', rows, complete: raw.length <= MAX_SIGNAL_ROWS, catalog, invalidRows }
   }
 
-  /** Owner-only on POSIX systems, for the main file and SQLite's two side files. */
+  /**
+   * Owner-only on POSIX systems: the store's folder, the main file and
+   * SQLite's two side files, which exist only while a connection is open.
+   * Only the store's own folder: its parent is the state store's to tighten.
+   */
   private tightenModes(): void {
-    if ((this.options.platform ?? process.platform) === 'win32') {
-      return
-    }
-    for (const file of [this.options.path, `${this.options.path}-wal`, `${this.options.path}-shm`]) {
+    const platform = this.options.platform ?? process.platform
+    const paths: [string, number][] = [
+      [dirname(this.options.path), PRIVATE_DIR_MODE],
+      ...[this.options.path, `${this.options.path}-wal`, `${this.options.path}-shm`].map((file): [string, number] => [file, PRIVATE_FILE_MODE]),
+    ]
+    for (const [path, mode] of paths) {
       try {
-        if ((statSync(file).mode & 0o077) !== 0) {
-          chmodSync(file, PRIVATE_FILE_MODE)
-          this.options.log.info(`tightened ${file} to owner-only`)
+        if (tightenToOwner(path, mode, platform) === 'tightened') {
+          this.options.log.info(`tightened ${path} to owner-only`)
         }
-      } catch {
-        // The side files exist only while a connection is open.
+      } catch (error) {
+        this.options.log.debug(`could not tighten ${path}: ${describeError(error)}`)
       }
     }
   }

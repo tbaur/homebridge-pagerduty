@@ -29,6 +29,7 @@ const settings_1 = require("../settings");
 const types_1 = require("../types");
 const atomic_file_1 = require("../utils/atomic-file");
 const errors_1 = require("../utils/errors");
+const private_mode_1 = require("../utils/private-mode");
 const model_1 = require("./model");
 /** SHA-256 of the routing key. The only form of the key that is ever persisted. */
 function fingerprintRoutingKey(routingKey) {
@@ -76,11 +77,22 @@ class StateStore {
     }
     /** Load the state file. Throws {@link StateUnreadableError}; see the file header. */
     load() {
+        const directory = (0, node_path_1.dirname)(this.options.path);
         try {
-            (0, node_fs_1.mkdirSync)((0, node_path_1.dirname)(this.options.path), { recursive: true, mode: settings_1.PRIVATE_DIR_MODE });
+            (0, node_fs_1.mkdirSync)(directory, { recursive: true, mode: settings_1.PRIVATE_DIR_MODE });
         }
         catch (error) {
             throw new errors_1.StateUnreadableError('state directory could not be created', { cause: error });
+        }
+        try {
+            if ((0, private_mode_1.tightenToOwner)(directory, settings_1.PRIVATE_DIR_MODE) === 'tightened') {
+                this.options.log.info(`tightened ${directory} to owner-only`);
+            }
+        }
+        catch (error) {
+            // The files inside are owner-only either way, so this is not worth
+            // stopping the platform for.
+            this.options.log.debug(`could not tighten ${directory}: ${(0, errors_1.describeError)(error)}`);
         }
         let raw;
         try {
