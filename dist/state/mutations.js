@@ -248,7 +248,9 @@ function applyKeyChange(state, fingerprint) {
     if (state.routingKeyFingerprint === fingerprint) {
         return [];
     }
-    const orphaned = state.routingKeyFingerprint === null ? [] : Object.keys(state.delivered);
+    const orphaned = state.routingKeyFingerprint === null
+        ? []
+        : Object.keys(state.delivered).filter((key) => (0, model_1.acceptedRecord)(state.delivered[key]) !== undefined);
     if (state.routingKeyFingerprint !== null) {
         state.delivered = {};
     }

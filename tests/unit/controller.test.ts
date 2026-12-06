@@ -483,6 +483,25 @@ describe('restarts', () => {
     expect(h.log.lines('warn')).toContain('sending resolve for 1 alert(s) the lost state file may have left open')
   })
 
+  it('pages an info alert that turns on before a corrupt-file resolve goes out', async () => {
+    writeFileSync(join(dir, STATE_FILE), '{ torn')
+    const api = new FakeEventsApi().queue(new Error('network down'))
+    const h = start(resolvedConfig({ alerts: [alert({ levels: [{ severity: 'info', name: 'Zone One Leak Info' }] })] }), { api })
+    await flush()
+    expect((await stateOnDisk(h)).delivered['alert:leak']).toEqual(expect.objectContaining({ swept: true }))
+    expect(h.controller.gauges().openAlerts).toBe(0)
+
+    h.controller.setLevel('leak', 'info', true)
+    h.sleeps.releaseNext()
+    await flush()
+
+    expect(h.api.actions).toEqual(['resolve homebridge/leak', 'trigger homebridge/leak info'])
+    const record = (await stateOnDisk(h)).delivered['alert:leak']
+    expect(record).toEqual(expect.objectContaining({ severity: 'info', summary: 'Water detected in Zone One' }))
+    expect(record?.swept).toBeUndefined()
+    expect(h.controller.gauges().openAlerts).toBe(1)
+  })
+
   it('warns about a changed key, then sends what is active on the new one', async () => {
     const first = start()
     first.controller.setLevel('leak', 'critical', true)
@@ -874,6 +893,21 @@ describe('the signal store', () => {
     await flush()
 
     expect(h.api.actions).toEqual(['resolve homebridge/homebridge-example/door'])
+  })
+
+  it('after a corrupt state file, pages a row that turns active before its resolve goes out', async () => {
+    writeFileSync(join(dir, STATE_FILE), 'garbage')
+    const api = new FakeEventsApi().queue(new Error('network down'))
+    const h = start(resolvedConfig({ alerts: [], signalPlugins: PLUGINS }), {
+      api,
+      createReader: scriptedReader([rows([row({ active: false, severity: 'info' })]), rows([row({ severity: 'info', updatedAt: 2 })])]),
+    })
+    await flush()
+    jest.advanceTimersByTime(2_000)
+    h.sleeps.releaseNext()
+    await flush()
+
+    expect(h.api.actions).toEqual(['resolve homebridge/homebridge-example/door', 'trigger homebridge/homebridge-example/door info'])
   })
 
   it('sends an updated trigger when only the summary changes', async () => {

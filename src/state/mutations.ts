@@ -15,7 +15,7 @@ import { MAX_SIGNAL_TIME_AGE_MS, SIGNAL_TIME_SKEW_MS } from '../settings'
 import { signalRefKey } from '../signals/schema'
 import type { ResolvedAlert, Severity, SignalRow } from '../types'
 import type { PersistedState } from './model'
-import { isSignalSwitchOn, levelKey } from './model'
+import { acceptedRecord, isSignalSwitchOn, levelKey } from './model'
 
 const MINUTE_MS = 60_000
 
@@ -298,7 +298,9 @@ export function applyKeyChange(state: PersistedState, fingerprint: string): stri
   if (state.routingKeyFingerprint === fingerprint) {
     return []
   }
-  const orphaned = state.routingKeyFingerprint === null ? [] : Object.keys(state.delivered)
+  const orphaned = state.routingKeyFingerprint === null
+    ? []
+    : Object.keys(state.delivered).filter((key) => acceptedRecord(state.delivered[key]) !== undefined)
   if (state.routingKeyFingerprint !== null) {
     state.delivered = {}
   }

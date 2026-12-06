@@ -39,6 +39,7 @@ function populated(): PersistedState {
   state.rowsSeen['homebridge-example/door'] = { active: true, severity: 'warning', summary: 'Door open', changedAt: 2 }
   state.switches['homebridge-example/door'] = { on: false, changedAt: 3 }
   state.delivered['alert:leak'] = { dedupKey: 'homebridge/leak', severity: 'critical', openedAt: 3 }
+  state.delivered['alert:swept'] = { dedupKey: 'homebridge/swept', severity: 'info', openedAt: 3, swept: true }
   state.rejected['alert:other'] = { desiredHash: 'h', at: 4, reason: 'HTTP 400' }
   return state
 }
@@ -213,6 +214,9 @@ describe('parseState', () => {
     ['a bad delivered record', (state) => { state.delivered = { x: { dedupKey: 1, severity: 'info', openedAt: 1 } } }],
     ['a non-string delivered summary', (state) => {
       state.delivered = { x: { dedupKey: 'k', severity: 'info', openedAt: 1, summary: 5 } }
+    }],
+    ['a delivered record marked swept with something other than true', (state) => {
+      state.delivered = { x: { dedupKey: 'k', severity: 'info', openedAt: 1, swept: 'yes' } }
     }],
     ['a bad rejected record', (state) => { state.rejected = { x: { desiredHash: 'h', at: 1 } } }],
     ['an array where a record belongs', (state) => { state.levels = [] }],
