@@ -174,8 +174,11 @@ function validateRoutingKey(
 }
 
 function validateRegion(value: unknown, warnings: string[]): Region {
-  if (value === undefined || value === 'us' || value === 'eu') {
-    return value ?? 'us'
+  if (value === undefined || value === null) {
+    return 'us'
+  }
+  if (value === 'us' || value === 'eu') {
+    return value
   }
   warnings.push(`region ${forLog(value)} is not us or eu; using us`)
   return 'us'
@@ -371,7 +374,7 @@ function validateAlerts(
 ): { alerts: ResolvedAlert[]; heldAlertIds: string[] } {
   const alerts: ResolvedAlert[] = []
   const heldAlertIds: string[] = []
-  if (value === undefined) {
+  if (value === undefined || value === null) {
     return { alerts, heldAlertIds }
   }
   if (!Array.isArray(value)) {
@@ -598,7 +601,9 @@ export function levelSwitchName(prefix: string, severity: Severity): string {
 }
 
 function validateMinutes(value: unknown, problems: string[]): number {
-  if (value === undefined) {
+  // Null too: the settings screen may save a cleared number box as null, and
+  // holding the alert for it would stop it paging.
+  if (value === undefined || value === null) {
     return 0
   }
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > MAX_RESOLVE_AFTER_MINUTES) {
@@ -631,7 +636,7 @@ function clampInteger(input: {
   warnings: string[]
 }): number {
   const { value, label, range, fallback, warnings } = input
-  if (value === undefined) {
+  if (value === undefined || value === null) {
     return fallback
   }
   if (typeof value !== 'number' || !Number.isFinite(value)) {

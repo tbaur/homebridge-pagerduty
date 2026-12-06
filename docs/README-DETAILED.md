@@ -256,6 +256,7 @@ HomeKit accepts a name that starts and ends with a letter or digit and holds onl
 
 ### How a bad config is handled
 
+- **`null` counts as not set,** for every setting. Some tools write it for an empty box.
 - **No `routingKey`:** one `info` line, nothing started, cached accessories kept.
 - **A config that cannot be used** (a malformed key, a `source` that is set but invalid, `alerts` that is not a list): the reasons are logged at `error`, the platform stops, and cached accessories are kept. They show No Response until it is fixed. A guessed `source` could merge your alerts with another install's, so an invalid one is not replaced.
 - **A blank or `null` `source`:** `homebridge` is used, with a `warn`. If you had set a different `source`, each open alert pages again under the new one. If another install that shares the integration key also uses `homebridge`, the alerts of the two installs merge, so set `source` on each.
