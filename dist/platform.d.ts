@@ -25,7 +25,7 @@
  * second copy of the plugin in another child bridge waits instead of sharing
  * the state file.
  */
-import type { API, DynamicPlatformPlugin, Logging, PlatformAccessory, PlatformConfig } from 'homebridge';
+import type { API, DynamicPlatformPlugin, Logging, PlatformAccessory, PlatformConfig } from 'homebridge' with { 'resolution-mode': 'import' };
 import { type AccessoryHost } from './devices';
 import type { Severity, SignalRef } from './types';
 /** Homebridge's dynamic platform for PagerDuty alerts. */

@@ -8,7 +8,7 @@
  * key decides the UUID: get either wrong and a user loses rooms and scenes.
  */
 
-import type { PlatformAccessory } from 'homebridge'
+import type { PlatformAccessory } from 'homebridge' with { 'resolution-mode': 'import' }
 
 import {
   accessoryIdentityKey,

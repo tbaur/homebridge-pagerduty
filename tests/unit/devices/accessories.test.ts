@@ -9,7 +9,7 @@
  * published, reuse of a restored service, and No Response when unavailable.
  */
 
-import type { PlatformAccessory } from 'homebridge'
+import type { PlatformAccessory } from 'homebridge' with { 'resolution-mode': 'import' }
 
 import { AlertSwitch, DeliverySensor, MaintenanceSwitch, SignalSwitch } from '../../../src/devices'
 import {

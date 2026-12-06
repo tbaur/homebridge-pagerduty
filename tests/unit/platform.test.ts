@@ -14,7 +14,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import type { API, Logging, PlatformAccessory, PlatformConfig } from 'homebridge'
+import type { API, Logging, PlatformAccessory, PlatformConfig } from 'homebridge' with { 'resolution-mode': 'import' }
 
 import { AlertController } from '../../src/controller'
 import { postJson } from '../../src/delivery/http'

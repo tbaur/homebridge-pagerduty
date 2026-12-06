@@ -16,7 +16,7 @@
  * HomeKit write never waits on PagerDuty.
  */
 
-import type { API, HAP, PlatformAccessory } from 'homebridge'
+import type { API, HAP, PlatformAccessory } from 'homebridge' with { 'resolution-mode': 'import' }
 
 import type { PluginLogger, Severity, SignalRef } from '../types'
 

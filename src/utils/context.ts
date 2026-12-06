@@ -12,7 +12,7 @@
  * restored from a backup.
  */
 
-import type { PlatformAccessory } from 'homebridge'
+import type { PlatformAccessory } from 'homebridge' with { 'resolution-mode': 'import' }
 
 import { isValidPluginName, isValidSignalName } from '../signals/schema'
 import type { AccessoryContext, ResolvedAccessory, SignalRef } from '../types'

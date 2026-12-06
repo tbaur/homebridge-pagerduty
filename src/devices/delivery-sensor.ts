@@ -11,7 +11,7 @@
  * paging service itself is unreachable.
  */
 
-import type { Service } from 'homebridge'
+import type { Service } from 'homebridge' with { 'resolution-mode': 'import' }
 
 import { BaseAccessory } from './base-accessory'
 import type { AccessoryInit } from './host'

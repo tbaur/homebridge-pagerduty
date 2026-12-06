@@ -7,7 +7,7 @@
  * @fileoverview Plugin entry point.
  */
 
-import type { API } from 'homebridge'
+import type { API } from 'homebridge' with { 'resolution-mode': 'import' }
 
 import { PagerDutyPlatform } from './platform'
 import { PLATFORM_NAME, PLUGIN_NAME } from './settings'

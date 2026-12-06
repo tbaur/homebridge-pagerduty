@@ -6,6 +6,6 @@
  *
  * @fileoverview Plugin entry point.
  */
-import type { API } from 'homebridge';
+import type { API } from 'homebridge' with { 'resolution-mode': 'import' };
 declare const _default: (api: API) => void;
 export default _default;

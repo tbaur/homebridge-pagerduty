@@ -10,7 +10,7 @@
  * settings, and the next change the other plugin writes sets it again.
  */
 
-import type { CharacteristicValue, Service } from 'homebridge'
+import type { CharacteristicValue, Service } from 'homebridge' with { 'resolution-mode': 'import' }
 
 import type { SignalRef } from '../types'
 import { BaseAccessory } from './base-accessory'

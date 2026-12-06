@@ -1,17 +1,12 @@
 {
   "compilerOptions": {
     "target": "ES2022",
-    // Classic resolution, under its current name (`node` is the deprecated alias).
-    //
-    // Migrating to `node16` is blocked upstream, not forgotten: this package
-    // emits CommonJS while `homebridge` v2 is ESM-only, so `node16` rejects even
-    // type-only imports of it unless every one carries a `resolution-mode`
-    // attribute. `node10` stops functioning in TypeScript 7, so the migration
-    // has to happen before then: either by emitting ESM, or once the type
-    // imports can be resolved without per-import annotations.
-    "module": "commonjs",
-    "moduleResolution": "node10",
-    "ignoreDeprecations": "6.0",
+    // Node's own resolution. This package emits CommonJS, and `homebridge` v2
+    // is ESM-only, so every import from `homebridge` is type-only and carries
+    // `with { 'resolution-mode': 'import' }`. A value import from it would not
+    // load from CommonJS, and the compiler refuses one without the attribute.
+    "module": "node16",
+    "moduleResolution": "node16",
     "lib": ["ES2022"],
     // TypeScript 6 loads no `@types` package that is not listed here. Before
     // this line, the build got Node's types only because `fast-srp-hap` 2.0.4
