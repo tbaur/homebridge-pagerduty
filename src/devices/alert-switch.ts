@@ -15,7 +15,7 @@
  * returns; the reconciler decides what, if anything, goes to PagerDuty.
  */
 
-import type { CharacteristicValue, Service } from 'homebridge'
+import type { CharacteristicValue, Service } from 'homebridge' with { 'resolution-mode': 'import' }
 
 import type { Severity } from '../types'
 import { BaseAccessory } from './base-accessory'

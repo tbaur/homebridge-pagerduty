@@ -8,7 +8,7 @@
  * with no error to explain it.
  */
 
-import type { API } from 'homebridge'
+import type { API } from 'homebridge' with { 'resolution-mode': 'import' }
 
 import register from '../../src/index'
 import { PagerDutyPlatform } from '../../src/platform'

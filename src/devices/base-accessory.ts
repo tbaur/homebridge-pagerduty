@@ -20,7 +20,7 @@
  * something that changes and take a user's rooms and automations with it.
  */
 
-import type { Characteristic, CharacteristicValue, PlatformAccessory, Service, WithUUID } from 'homebridge'
+import type { Characteristic, CharacteristicValue, PlatformAccessory, Service, WithUUID } from 'homebridge' with { 'resolution-mode': 'import' }
 
 import { MANUFACTURER } from '../settings'
 import type { AccessoryHost, AccessoryInit } from './host'

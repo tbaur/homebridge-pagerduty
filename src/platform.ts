@@ -29,7 +29,7 @@
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 
-import type { API, DynamicPlatformPlugin, Logging, PlatformAccessory, PlatformConfig } from 'homebridge'
+import type { API, DynamicPlatformPlugin, Logging, PlatformAccessory, PlatformConfig } from 'homebridge' with { 'resolution-mode': 'import' }
 
 import { AlertController } from './controller'
 import {

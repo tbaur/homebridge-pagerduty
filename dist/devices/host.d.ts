@@ -15,7 +15,7 @@
  * and when anything goes to PagerDuty is decided by the reconciler, so a
  * HomeKit write never waits on PagerDuty.
  */
-import type { API, HAP, PlatformAccessory } from 'homebridge';
+import type { API, HAP, PlatformAccessory } from 'homebridge' with { 'resolution-mode': 'import' };
 import type { PluginLogger, Severity, SignalRef } from '../types';
 /** Everything an accessory needs from the platform that owns it. */
 export interface AccessoryHost {

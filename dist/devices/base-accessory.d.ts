@@ -19,7 +19,7 @@
  * values the platform resolved, so no subclass can key an accessory on
  * something that changes and take a user's rooms and automations with it.
  */
-import type { Characteristic, CharacteristicValue, PlatformAccessory, Service, WithUUID } from 'homebridge';
+import type { Characteristic, CharacteristicValue, PlatformAccessory, Service, WithUUID } from 'homebridge' with { 'resolution-mode': 'import' };
 import type { AccessoryHost, AccessoryInit } from './host';
 /** A concrete HAP service class, such as `Service.Switch`. */
 export type ServiceConstructor = {

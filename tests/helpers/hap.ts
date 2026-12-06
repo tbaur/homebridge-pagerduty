@@ -12,7 +12,7 @@
  * restored one. Handlers are invoked directly, the way HomeKit would.
  */
 
-import type { API, HAP, PlatformAccessory, Service } from 'homebridge'
+import type { API, HAP, PlatformAccessory, Service } from 'homebridge' with { 'resolution-mode': 'import' }
 
 import type { AccessoryHost, AccessoryInit } from '../../src/devices/host'
 import type { PluginLogger, Severity, SignalRef } from '../../src/types'

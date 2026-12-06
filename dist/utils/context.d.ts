@@ -11,7 +11,7 @@
  * may have been written by an older version of this plugin, hand-edited, or
  * restored from a backup.
  */
-import type { PlatformAccessory } from 'homebridge';
+import type { PlatformAccessory } from 'homebridge' with { 'resolution-mode': 'import' };
 import type { AccessoryContext, ResolvedAccessory } from '../types';
 /** A cached context, or undefined when it is unusable. */
 export declare function parseAccessoryContext(value: unknown): AccessoryContext | undefined;
