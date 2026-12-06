@@ -31,6 +31,11 @@ const atomic_file_1 = require("../utils/atomic-file");
 const errors_1 = require("../utils/errors");
 const private_mode_1 = require("../utils/private-mode");
 const model_1 = require("./model");
+/**
+ * Corrupt state files kept for a look afterwards. Policy: enough to compare a
+ * few, and no more, because each one holds the names of the user's alerts.
+ */
+const KEEP_CORRUPT_FILES = 3;
 /** SHA-256 of the routing key. The only form of the key that is ever persisted. */
 function fingerprintRoutingKey(routingKey) {
     return (0, node_crypto_1.createHash)('sha256').update(routingKey).digest('hex');
@@ -245,9 +250,27 @@ class StateStore {
         try {
             (0, node_fs_1.renameSync)(this.options.path, aside);
             this.options.log.warn(`${what}; moved aside and starting empty: ${aside}`);
+            this.pruneCorruptFiles();
         }
         catch (error) {
             this.options.log.warn(`${what} and could not be moved aside (${(0, errors_1.describeError)(error)}); starting empty`);
+        }
+    }
+    /** Delete all but the newest {@link KEEP_CORRUPT_FILES} files that {@link moveAside} made. */
+    pruneCorruptFiles() {
+        const directory = (0, node_path_1.dirname)(this.options.path);
+        const prefix = `${(0, node_path_1.basename)(this.options.path)}.corrupt-`;
+        try {
+            const stamped = (0, node_fs_1.readdirSync)(directory)
+                .map((name) => ({ name, stamp: corruptStamp(name, prefix) }))
+                .filter((entry) => entry.stamp !== undefined)
+                .sort((a, b) => b.stamp - a.stamp);
+            for (const { name } of stamped.slice(KEEP_CORRUPT_FILES)) {
+                (0, node_fs_1.rmSync)((0, node_path_1.join)(directory, name), { force: true });
+            }
+        }
+        catch (error) {
+            this.options.log.debug(`old corrupt state files were not removed: ${(0, errors_1.describeError)(error)}`);
         }
     }
 }
@@ -262,6 +285,10 @@ function newerStateVersion(raw) {
     catch {
         return undefined;
     }
+}
+function corruptStamp(name, prefix) {
+    const stamp = Number(name.slice(prefix.length));
+    return name.startsWith(prefix) && Number.isInteger(stamp) ? stamp : undefined;
 }
 function isRecord(value) {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
