@@ -17,6 +17,7 @@
  *   delivered, or the same severity with a new summary: **trigger**. Held by
  *   maintenance unless the alert bypasses it. A delivered record with no
  *   summary (written before summaries were stored) is not a summary change.
+ *   A sweep placeholder (`swept`) is not delivered: it only owes a resolve.
  * - Desired severity lower than delivered: nothing, including a new summary.
  *   PagerDuty never lowers an alert, and the plugin does not pretend it can.
  * - A held (invalid) config entry: nothing, in either direction.
@@ -36,6 +37,7 @@ import { createHash } from 'node:crypto'
 import type { Region, Severity } from '../types'
 import { severityRank } from '../types'
 import type { DeliveredRecord, DesiredTarget, EventDetails, RejectedRecord } from './model'
+import { acceptedRecord } from './model'
 
 /** Everything a rejection hash depends on besides the action itself. */
 export interface HashContext {
@@ -132,10 +134,10 @@ export function reconcile(input: ReconcileInput): Plan {
       resolves.push(action)
     } else if (input.maintenanceOn && target?.bypassMaintenance !== true) {
       plan.heldByMaintenance.push(key)
-    } else if (input.damped.has(key) && !isRaise(action, input.delivered[key])) {
+    } else if (input.damped.has(key) && !isRaise(action, acceptedRecord(input.delivered[key]))) {
       plan.damped.push(key)
     } else {
-      (isSummaryUpdate(action, input.delivered[key]) ? updates : pages).push(action)
+      (isSummaryUpdate(action, acceptedRecord(input.delivered[key])) ? updates : pages).push(action)
     }
   }
   plan.sendable = [...resolves, ...pages, ...updates]
@@ -157,19 +159,20 @@ function gapFor(key: string, target: DesiredTarget | undefined, input: Reconcile
   if (target?.held === true) {
     return undefined
   }
-  const delivered = input.delivered[key]
-  if (delivered !== undefined && (target === undefined || !target.open || target.dedupKey !== delivered.dedupKey)) {
+  const record = input.delivered[key]
+  if (record !== undefined && (target === undefined || !target.open || target.dedupKey !== record.dedupKey)) {
     return {
       kind: 'resolve',
       key,
       label: target?.label ?? labelFromKey(key),
-      dedupKey: delivered.dedupKey,
-      hash: actionHash({ open: false, severity: null, dedupKey: delivered.dedupKey, summary: null }, input.hashContext),
+      dedupKey: record.dedupKey,
+      hash: actionHash({ open: false, severity: null, dedupKey: record.dedupKey, summary: null }, input.hashContext),
     }
   }
   if (target === undefined || !target.open) {
     return undefined
   }
+  const delivered = acceptedRecord(record)
   if (delivered !== undefined && severityRank(target.severity) < severityRank(delivered.severity)) {
     return undefined
   }

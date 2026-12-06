@@ -36,6 +36,11 @@ function delivered(severity: Severity = 'critical', dedupKey = 'homebridge/leak'
   return { dedupKey, severity, openedAt: 500 }
 }
 
+/** What a lost state file leaves: a resolve owed for an alert that may be open, and nothing accepted. */
+function swept(dedupKey = 'homebridge/leak'): DeliveredRecord {
+  return { dedupKey, severity: 'info', openedAt: 500, swept: true }
+}
+
 function run(input: {
   desired?: DesiredTarget[]
   delivered?: Record<string, DeliveredRecord>
@@ -90,6 +95,12 @@ describe('reconcile', () => {
     ['delivered under another dedup key (source changed): resolve the old key first', {
       desired: [target({ dedupKey: 'renamed/leak' })], delivered: { 'alert:leak': delivered('critical', 'homebridge/leak') },
     }, ['resolve alert:leak homebridge/leak']],
+    ['closed, with a resolve still owed from a lost state file: resolve', {
+      desired: [target({ open: false })], delivered: { 'alert:leak': swept() },
+    }, ['resolve alert:leak homebridge/leak']],
+    ['open at info, with a resolve still owed from a lost state file: trigger', {
+      desired: [target({ severity: 'info' })], delivered: { 'alert:leak': swept() },
+    }, ['trigger alert:leak info']],
   ])('%s', (_name, input, expected) => {
     expect(summarize(run(input))).toEqual(expected)
   })
@@ -181,6 +192,23 @@ describe('reconcile', () => {
     })
 
     expect(summarize(plan)).toEqual(['trigger alert:b critical', 'trigger alert:c critical', 'trigger alert:a critical'])
+  })
+
+  it('sends an alert that opens over an owed resolve as a new page, not a raise or a summary update', () => {
+    const plan = run({
+      desired: [
+        target({ key: 'alert:a', dedupKey: 'homebridge/a', summary: 'New text' }),
+        target({ key: 'alert:b', dedupKey: 'homebridge/b', severity: 'warning' }),
+      ],
+      delivered: {
+        'alert:a': { ...delivered('critical', 'homebridge/a'), summary: 'Old text' },
+        'alert:b': swept('homebridge/b'),
+      },
+      damped: ['alert:b'],
+    })
+
+    expect(summarize(plan)).toEqual(['trigger alert:a critical'])
+    expect(plan.damped).toEqual(['alert:b'])
   })
 
   it('does nothing for a held config entry, open or closed', () => {

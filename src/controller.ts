@@ -40,7 +40,7 @@ import { signalRefKey } from './signals/schema'
 import { SignalReader, type PollResult } from './signals/reader'
 import { computeDesired } from './state/desired'
 import type { PersistedState } from './state/model'
-import { alertTargetKey, isSignalSwitchOn, levelKey, SIGNAL_TARGET_PREFIX } from './state/model'
+import { acceptedRecord, alertTargetKey, isSignalSwitchOn, levelKey, SIGNAL_TARGET_PREFIX } from './state/model'
 import {
   applyKeyChange,
   applyLevelWrite,
@@ -292,7 +292,7 @@ export class AlertController {
   /** Live counts for diagnostics. */
   gauges(): DeliveryGauges {
     return {
-      openAlerts: Object.keys(this.requireState().delivered).length,
+      openAlerts: Object.values(this.requireState().delivered).filter((record) => record.swept !== true).length,
       pending: this.plan.sendable.length,
       heldByMaintenance: this.plan.heldByMaintenance.length,
       damped: this.plan.damped.length,
@@ -378,7 +378,7 @@ export class AlertController {
     const state = this.requireState()
     if (action.kind === 'trigger') {
       this.recentTriggers.set(action.key, [...(this.recentTriggers.get(action.key) ?? []), this.now()])
-      const existing = state.delivered[action.key]
+      const existing = acceptedRecord(state.delivered[action.key])
       state.delivered[action.key] = {
         dedupKey: action.dedupKey,
         severity: action.severity,
@@ -407,7 +407,7 @@ export class AlertController {
     const desired = computeDesired(this.config, state)
     let count = 0
     for (const key of new Set([...keys, ...this.outageGapKeys])) {
-      if (desired.get(key)?.open !== true && state.delivered[key] === undefined) {
+      if (desired.get(key)?.open !== true && acceptedRecord(state.delivered[key]) === undefined) {
         count += 1
       }
     }
@@ -722,7 +722,9 @@ export class AlertController {
   /**
    * After a corrupt state file, mark every alert that is desired closed as
    * possibly open, so the reconciler sends it a resolve. A resolve with no
-   * open alert is dropped by PagerDuty with a `202`, so this is safe.
+   * open alert is dropped by PagerDuty with a `202`, so this is safe. The mark
+   * is `swept`, not a delivery: if the alert opens before the resolve goes
+   * out, it still gets its trigger.
    */
   private sweepClosedAlerts(): void {
     const state = this.requireState()
@@ -731,7 +733,7 @@ export class AlertController {
     for (const alert of this.config.alerts) {
       const target = desired.get(alertTargetKey(alert.id))
       if (target !== undefined && !target.open && state.delivered[target.key] === undefined) {
-        state.delivered[target.key] = { dedupKey: target.dedupKey, severity: 'info', openedAt: this.now() }
+        state.delivered[target.key] = { dedupKey: target.dedupKey, severity: 'info', openedAt: this.now(), swept: true }
         count += 1
       }
     }
@@ -747,7 +749,7 @@ export class AlertController {
     let swept = false
     for (const target of desired.values()) {
       if (target.key.startsWith(SIGNAL_TARGET_PREFIX) && !target.open && !target.held && state.delivered[target.key] === undefined) {
-        state.delivered[target.key] = { dedupKey: target.dedupKey, severity: 'info', openedAt: this.now() }
+        state.delivered[target.key] = { dedupKey: target.dedupKey, severity: 'info', openedAt: this.now(), swept: true }
         swept = true
       }
     }

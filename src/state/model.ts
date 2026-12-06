@@ -46,6 +46,17 @@ export interface DeliveredRecord {
    * were tracked, which must not by itself cause a new trigger.
    */
   summary?: string
+  /**
+   * A placeholder written after a lost state file, so that an alert which may
+   * be open gets a resolve. PagerDuty accepted nothing recorded here, so while
+   * the alert should be open it still gets its trigger.
+   */
+  swept?: true
+}
+
+/** The record of what PagerDuty accepted, or undefined for none or for a sweep placeholder. */
+export function acceptedRecord(record: DeliveredRecord | undefined): DeliveredRecord | undefined {
+  return record?.swept === true ? undefined : record
 }
 
 /** A state PagerDuty refused with a `4xx`. Not resent until the desired state differs. */

@@ -16,6 +16,7 @@
  */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.SIGNAL_TARGET_PREFIX = exports.STATE_VERSION = void 0;
+exports.acceptedRecord = acceptedRecord;
 exports.emptyState = emptyState;
 exports.isSignalSwitchOn = isSignalSwitchOn;
 exports.levelKey = levelKey;
@@ -28,6 +29,10 @@ exports.heldTarget = heldTarget;
 const types_1 = require("../types");
 /** Bumped only for a change an older version cannot read. */
 exports.STATE_VERSION = 1;
+/** The record of what PagerDuty accepted, or undefined for none or for a sweep placeholder. */
+function acceptedRecord(record) {
+    return record?.swept === true ? undefined : record;
+}
 /** A state with nothing in it: first run, or after a corrupt file. */
 function emptyState() {
     return {

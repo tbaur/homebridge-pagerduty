@@ -358,4 +358,14 @@ describe('applyKeyChange', () => {
     expect(state.rejected).toEqual({})
     expect(state.routingKeyFingerprint).toBe('b')
   })
+
+  it('does not name a resolve still owed from a lost state file, because that alert was never confirmed open', () => {
+    const state = emptyState()
+    applyKeyChange(state, 'a')
+    state.delivered['alert:leak'] = { dedupKey: 'x', severity: 'critical', openedAt: 1 }
+    state.delivered['alert:door'] = { dedupKey: 'y', severity: 'info', openedAt: 1, swept: true }
+
+    expect(applyKeyChange(state, 'b')).toEqual(['alert:leak'])
+    expect(state.delivered).toEqual({})
+  })
 })

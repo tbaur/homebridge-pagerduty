@@ -190,7 +190,8 @@ function parseState(raw) {
             && (0, types_1.isSeverity)(entry.severity) && typeof entry.summary === 'string' && isTime(entry.changedAt))
         && everyValue(parsed.delivered, (entry) => typeof entry.dedupKey === 'string'
             && (0, types_1.isSeverity)(entry.severity) && isTime(entry.openedAt)
-            && (entry.summary === undefined || typeof entry.summary === 'string'))
+            && (entry.summary === undefined || typeof entry.summary === 'string')
+            && (entry.swept === undefined || entry.swept === true))
         && everyValue(parsed.rejected, (entry) => typeof entry.desiredHash === 'string'
             && isTime(entry.at) && typeof entry.reason === 'string');
     return valid ? parsed : undefined;

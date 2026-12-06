@@ -163,7 +163,9 @@ export declare class AlertController {
     /**
      * After a corrupt state file, mark every alert that is desired closed as
      * possibly open, so the reconciler sends it a resolve. A resolve with no
-     * open alert is dropped by PagerDuty with a `202`, so this is safe.
+     * open alert is dropped by PagerDuty with a `202`, so this is safe. The mark
+     * is `swept`, not a delivery: if the alert opens before the resolve goes
+     * out, it still gets its trigger.
      */
     private sweepClosedAlerts;
     /** The same sweep for signals, once the first read says which exist. */
