@@ -16,7 +16,7 @@ import { join } from 'node:path'
 
 import { AlertController, type ControllerOptions, type SignalReaderLike } from '../../src/controller'
 import type { PollResult } from '../../src/signals/reader'
-import type { PersistedState } from '../../src/state/model'
+import { emptyState, type PersistedState } from '../../src/state/model'
 import { StateStore } from '../../src/state/store'
 import type { CatalogEntry, ResolvedConfig, Severity, SignalRow } from '../../src/types'
 import { alert, allowedPlugin, leveledAlert, resolvedConfig, signal } from '../helpers/config'
@@ -344,6 +344,23 @@ describe('maintenance', () => {
     expect(h.controller.isMaintenanceOn()).toBe(false)
     expect(h.api.actions).toEqual(['trigger homebridge/leak critical'])
     expect(h.log.lines('warn')).toContain('maintenance turned itself off after 15 min; paging is back on')
+  })
+
+  it('gives a maintenance window with no end time one, so it cannot hold pages forever', async () => {
+    const state = emptyState()
+    state.maintenance = { on: true, since: Date.now(), until: null }
+    writeFileSync(join(dir, STATE_FILE), JSON.stringify(state))
+    const h = start(resolvedConfig({ maintenance: { switch: true, name: 'PagerDuty Maintenance', maxMinutes: 15 } }))
+    h.controller.setLevel('leak', 'critical', true)
+    await flush()
+    expect(h.api.actions).toEqual([])
+    expect(h.log.lines('warn')).toContain('maintenance had no end time; it now turns itself off in 15 min')
+
+    jest.advanceTimersByTime(15 * MINUTE)
+    await flush()
+
+    expect(h.controller.isMaintenanceOn()).toBe(false)
+    expect(h.api.actions).toEqual(['trigger homebridge/leak critical'])
   })
 
   it('is ignored when the switch is not configured, and ended at start if it was left on', async () => {

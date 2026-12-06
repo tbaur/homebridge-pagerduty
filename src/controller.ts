@@ -191,6 +191,13 @@ export class AlertController {
       applyMaintenance(state, { on: false, at: this.now(), maxMinutes: this.config.maintenance.maxMinutes })
       this.log.info('maintenance ended: maintenance.switch is off in config')
     }
+    if (state.maintenance.on && state.maintenance.until === null) {
+      // Only a hand-edited or damaged file has this. Without an end time,
+      // maintenance would hold every new page until someone turned it off.
+      const { maxMinutes } = this.config.maintenance
+      state.maintenance.until = this.now() + maxMinutes * 60_000
+      this.log.warn(`maintenance had no end time; it now turns itself off in ${maxMinutes} min`)
+    }
     this.handleDeadlines()
     this.persist()
     this.startSignals()
