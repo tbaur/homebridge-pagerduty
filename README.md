@@ -123,7 +123,6 @@ The integration key is stored in the Homebridge configuration file, like every H
 ## More Info
 
 - [Detailed documentation](docs/README-DETAILED.md)
-- [Features](docs/FEATURES.md)
 - [Signal store](docs/SIGNALS.md): how another plugin pages through this one
 - [Signal store for coding agents](docs/SIGNALS-AGENT.md): point an agent at this to add signal support to a plugin
 - [Events API reference](docs/EVENTS-API.md): what PagerDuty does with each event

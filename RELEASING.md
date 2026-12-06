@@ -40,7 +40,7 @@ gh api -X POST repos/tbaur/homebridge-pagerduty/actions/runs/<RUN_ID>/approve
 
 - Approve each run id that the list returns. A Release PR usually has two.
 - The approval does not stick. It is needed on every release, and again whenever release-please updates an open Release PR.
-- **Merging without approving turns the runs red.** They finish as `failure` with zero jobs and no logs. That means nobody approved them, not that anything broke.
+- **The Release PR cannot merge until they pass.** Its required checks are among the held runs, so the ruleset blocks the merge until they are approved and green. A held run that is never approved can end as `failure` with zero jobs and no logs: that means nobody approved it, not that anything broke.
 
 ## Read the Release PR diff
 
@@ -65,7 +65,7 @@ Dependabot titles runtime bumps `fix:` and development bumps `chore:` (see `.git
 
 - **Publishing** uses npm Trusted Publishing (OIDC), so there is no `NPM_TOKEN`. Link the package on npmjs.com to this repo's `release.yml`, under Settings → Trusted Publisher. This is not reconfigured per release.
 - **Actions may create pull requests** (Settings → Actions → General → Workflow permissions). Without it, release-please writes the branch but cannot open the PR.
-- **Protect `main`:** a PR is required (0 approvals), force-pushes and deletions are blocked, and no status check is a hard gate. Tests run on the PR. OSV-Scanner runs on the PR and on every push to `main`, so a fixed alert closes on merge. Release also starts on a push to `main`. The `publish` job re-runs build, lint and test before `npm publish`, so nothing ships untested.
+- **Protect `main`:** a PR is required (0 approvals) and merged by squash, force-pushes and deletions are blocked, and the test matrix, `security`, `secrets` and the OSV scan of the PR must pass before a merge. Tests run on the PR. OSV-Scanner runs on the PR and on every push to `main`, so a fixed alert closes on merge. Release also starts on a push to `main`. The `publish` job re-runs build, lint and test before `npm publish`, so nothing ships untested.
 
 ## Notes
 
