@@ -24,6 +24,7 @@ describe('the plugin entry point', () => {
   })
 
   it('uses the package name, which is what Homebridge looks the plugin up by', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- reads package.json, which is outside the TypeScript project
     const manifest = require('../../package.json') as { name: string }
 
     expect(PLUGIN_NAME).toBe(manifest.name)

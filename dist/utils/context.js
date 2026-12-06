@@ -45,7 +45,7 @@ function parseAccessoryContext(value) {
     }
     if (context.kind === 'signal') {
         const signal = context.signal;
-        if (!(0, schema_1.isValidPluginName)(signal?.plugin) || !(0, schema_1.isValidSignalName)(signal?.signal)) {
+        if (!(0, schema_1.isValidPluginName)(signal?.plugin) || !(0, schema_1.isValidSignalName)(signal.signal)) {
             return undefined;
         }
         parsed.signal = { plugin: signal.plugin, signal: signal.signal };

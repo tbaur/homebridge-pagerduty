@@ -140,7 +140,7 @@ function collectPlugins(
     byPlugin.set(entry.plugin, new Map(entry.signals.map((signal) => [signal.signal, { override: signal.severity }])))
   }
   for (const plugin of held?.plugins ?? []) {
-    byPlugin.set(plugin, byPlugin.get(plugin) ?? new Map())
+    byPlugin.set(plugin, byPlugin.get(plugin) ?? new Map<string, SignalDraft>())
   }
   for (const refKey of held?.switches.signals ?? []) {
     const slash = refKey.lastIndexOf('/')

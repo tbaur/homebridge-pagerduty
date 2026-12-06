@@ -45,7 +45,7 @@ export function parseAccessoryContext(value: unknown): AccessoryContext | undefi
   }
   if (context.kind === 'signal') {
     const signal = context.signal as Partial<SignalRef> | null | undefined
-    if (!isValidPluginName(signal?.plugin) || !isValidSignalName(signal?.signal)) {
+    if (!isValidPluginName(signal?.plugin) || !isValidSignalName(signal.signal)) {
       return undefined
     }
     parsed.signal = { plugin: signal.plugin, signal: signal.signal }

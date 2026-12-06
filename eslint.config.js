@@ -11,6 +11,9 @@ const globals = require('globals')
 const tsParser = require('@typescript-eslint/parser')
 const tsPlugin = require('@typescript-eslint/eslint-plugin')
 
+/** typescript-eslint's strict, type-aware rules, without its parser setup, which is configured below. */
+const strictTypeChecked = tsPlugin.configs['strict-type-checked']?.rules ?? {}
+
 /** Correctness and style rules that apply to every source file, JS or TS. */
 const sharedRules = {
   'no-undef': 'error',
@@ -65,6 +68,8 @@ module.exports = [
         // Type-aware linting: without a project, the rules that catch the real
         // defects here (floating promises, misused promises) cannot run.
         // The test config extends the production one and covers both trees.
+        // The block below gives src/ the production config itself, because
+        // the test config relaxes settings that change what src's types say.
         project: './tsconfig.test.json',
         tsconfigRootDir: __dirname,
       },
@@ -77,6 +82,8 @@ module.exports = [
       '@typescript-eslint': tsPlugin,
     },
     rules: {
+      // The strict type-checked preset, then this project's own rules on top.
+      ...strictTypeChecked,
       ...sharedRules,
       // Superseded by the TypeScript-aware versions.
       'no-redeclare': 'off',
@@ -92,6 +99,25 @@ module.exports = [
       '@typescript-eslint/return-await': ['error', 'in-try-catch'],
       '@typescript-eslint/explicit-function-return-type': 'off',
       '@typescript-eslint/explicit-module-boundary-types': 'off',
+      // Numbers read plainly in a log line; everything else must be a string.
+      '@typescript-eslint/restrict-template-expressions': ['error', { allowNumber: true }],
+      // `() => doSomething()` as a callback is the idiom here, not a misread value.
+      '@typescript-eslint/no-confusing-void-expression': ['error', { ignoreArrowShorthand: true }],
+      // The state file is keyed records that must stay plain JSON objects, so
+      // removing a key with `delete` is the operation, not a misused map.
+      '@typescript-eslint/no-dynamic-delete': 'off',
+    },
+  },
+  {
+    // Lint src/ with the settings it builds with. tsconfig.test.json turns off
+    // noUncheckedIndexedAccess, and under it a guard on a keyed lookup reads
+    // as unnecessary when the build needs it.
+    files: ['src/**/*.ts'],
+    languageOptions: {
+      parserOptions: {
+        project: './tsconfig.json',
+        tsconfigRootDir: __dirname,
+      },
     },
   },
   {
@@ -104,6 +130,11 @@ module.exports = [
       // most of them answer from a table rather than awaiting anything. Kept on
       // in src/, where a needless async is a real smell.
       '@typescript-eslint/require-await': 'off',
+      // tsconfig.test.json turns off noUncheckedIndexedAccess for fixtures, so
+      // under it an optional chain on an indexed value reads as unnecessary
+      // when, at run time, the value may be missing and the test should fail
+      // on the assertion rather than on a TypeError. Kept on in src/.
+      '@typescript-eslint/no-unnecessary-condition': 'off',
     },
   },
   {

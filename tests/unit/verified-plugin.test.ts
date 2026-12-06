@@ -69,8 +69,8 @@ const ROOT = resolve(__dirname, '../..')
 const schema = JSON.parse(readFileSync(join(ROOT, 'config.schema.json'), 'utf8')) as ConfigSchema
 const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as PackageManifest
 const props = schema.schema.properties
-const alertItem = props.alerts!.items!
-const levelItem = alertItem.properties!.levels!.items!
+const alertItem = props.alerts.items!
+const levelItem = alertItem.properties!.levels.items!
 
 function walk(node: SchemaNode | undefined, visit: (node: SchemaNode, path: string) => void, path = '$'): void {
   if (node === undefined) {
@@ -129,6 +129,7 @@ function findLayoutItem(items: LayoutItem[], key: string): Exclude<LayoutItem, s
 
 function layoutCondition(key: string): LayoutCondition {
   const functionBody = findLayoutItem(schema.layout ?? [], key)?.condition?.functionBody ?? ''
+  // eslint-disable-next-line @typescript-eslint/no-implied-eval -- runs the schema's condition the way Config UI X does
   return new Function('model', 'arrayIndices', functionBody) as LayoutCondition
 }
 
@@ -185,18 +186,18 @@ describe('config.schema.json', () => {
   })
 
   it('uses the validator\'s patterns and enums', () => {
-    expect(props.source!.pattern).toBe(SOURCE_PATTERN.source)
-    expect(props.source!.default).toBe(settings.DEFAULT_SOURCE)
-    expect(alertItem.properties!.id!.pattern).toBe(ALERT_ID_PATTERN.source)
-    expect(props.region!.enum).toEqual(['us', 'eu'])
-    expect(levelItem.properties!.severity!.enum).toEqual([...SEVERITIES])
+    expect(props.source.pattern).toBe(SOURCE_PATTERN.source)
+    expect(props.source.default).toBe(settings.DEFAULT_SOURCE)
+    expect(alertItem.properties!.id.pattern).toBe(ALERT_ID_PATTERN.source)
+    expect(props.region.enum).toEqual(['us', 'eu'])
+    expect(levelItem.properties!.severity.enum).toEqual([...SEVERITIES])
   })
 
   it('flags HomeKit names on the settings screen the way the validator judges them, with or without the u flag', () => {
     // The hint cannot tell non-ASCII punctuation from letters without the u
     // flag, so it lets some through; the validator cleans those on load.
     const names = ['Leak', "Kid's Room", 'Pump (B) 2', 'Ünter Grund', 'A', 'Sump!', '#1', ' Leak', 'Leak ', '(x)', 'a*b']
-    for (const pattern of [props.maintenance!.properties!.name!.pattern, props.options!.properties!.deliveryFaultSensorName!.pattern]) {
+    for (const pattern of [props.maintenance.properties!.name.pattern, props.options.properties!.deliveryFaultSensorName.pattern]) {
       expect(pattern).toBe(HOMEKIT_NAME_HINT)
     }
     for (const flags of ['', 'u']) {
@@ -208,7 +209,7 @@ describe('config.schema.json', () => {
   })
 
   it('lets the alert prefix end in punctuation, because the severity follows it', () => {
-    const prefix = new RegExp(alertItem.properties!.name!.pattern!, 'u')
+    const prefix = new RegExp(alertItem.properties!.name.pattern!, 'u')
 
     expect(prefix.test('Sump (basement)')).toBe(true)
     expect(prefix.test('#1 Freezer')).toBe(false)
@@ -216,34 +217,34 @@ describe('config.schema.json', () => {
   })
 
   it('uses the validator\'s ranges', () => {
-    expect(props.alerts!.maxItems).toBe(settings.MAX_ALERTS)
+    expect(props.alerts.maxItems).toBe(settings.MAX_ALERTS)
     expect(alertItem.properties!.levels).toEqual(expect.objectContaining({ minItems: 1, maxItems: settings.MAX_LEVELS }))
-    expect(alertItem.properties!.name!.maxLength).toBe(settings.MAX_NAME_LENGTH)
-    expect(alertItem.properties!.summary!.maxLength).toBe(settings.MAX_SUMMARY_LENGTH)
+    expect(alertItem.properties!.name.maxLength).toBe(settings.MAX_NAME_LENGTH)
+    expect(alertItem.properties!.summary.maxLength).toBe(settings.MAX_SUMMARY_LENGTH)
     expect(alertItem.properties!.resolveAfterMinutes).toEqual(expect.objectContaining({ minimum: 0, maximum: settings.MAX_RESOLVE_AFTER_MINUTES }))
-    expect(props.maintenance!.properties!.maxMinutes).toEqual(expect.objectContaining({
+    expect(props.maintenance.properties!.maxMinutes).toEqual(expect.objectContaining({
       default: settings.DEFAULT_MAINTENANCE_MAX_MINUTES,
       minimum: settings.MIN_MAINTENANCE_MAX_MINUTES,
       maximum: settings.MAX_MAINTENANCE_MAX_MINUTES,
     }))
-    expect(props.maintenance!.properties!.name).toEqual(expect.objectContaining({
+    expect(props.maintenance.properties!.name).toEqual(expect.objectContaining({
       default: settings.DEFAULT_MAINTENANCE_NAME,
       maxLength: settings.MAX_NAME_LENGTH,
     }))
-    expect(props.options!.properties!.deliveryFaultSensorName).toEqual(expect.objectContaining({
+    expect(props.options.properties!.deliveryFaultSensorName).toEqual(expect.objectContaining({
       default: settings.DEFAULT_DELIVERY_SENSOR_NAME,
       maxLength: settings.MAX_NAME_LENGTH,
     }))
   })
 
   it('declares diagnosticsInterval with the same default and range as settings', () => {
-    expect(props.options!.properties!.diagnosticsInterval).toEqual(expect.objectContaining({
+    expect(props.options.properties!.diagnosticsInterval).toEqual(expect.objectContaining({
       default: settings.DEFAULT_DIAGNOSTICS_INTERVAL_SEC,
       minimum: 0,
       maximum: settings.MAX_DIAGNOSTICS_INTERVAL_SEC,
       'x-schema-form': { type: 'number' },
     }))
-    expect(props.options!.properties!.structuredLogs).toEqual(expect.objectContaining({ type: 'boolean', default: false }))
+    expect(props.options.properties!.structuredLogs).toEqual(expect.objectContaining({ type: 'boolean', default: false }))
   })
 
   it('places every setting in the layout once, because the UI hides any field the layout leaves out', () => {
@@ -256,8 +257,8 @@ describe('config.schema.json', () => {
   })
 
   it('names switches from the prefix and severity alone, with no level name to override it', () => {
-    expect(alertItem.properties!.name!.title).toBe('Accessory Prefix')
-    expect(alertItem.properties!.levels!.items!.properties).not.toHaveProperty('name')
+    expect(alertItem.properties!.name.title).toBe('Accessory Prefix')
+    expect(alertItem.properties!.levels.items!.properties).not.toHaveProperty('name')
   })
 
   it('leaves Plugin Signals for the settings screen the plugin writes', () => {

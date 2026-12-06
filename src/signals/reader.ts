@@ -73,7 +73,7 @@ interface Connection {
 }
 
 function loadNodeSqlite(): SqliteModule {
-  return process.getBuiltinModule('node:sqlite') as SqliteModule
+  return process.getBuiltinModule('node:sqlite')
 }
 
 /** Polls the signal store for allowlisted rows. */

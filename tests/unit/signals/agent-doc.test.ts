@@ -169,6 +169,7 @@ describe.each(REVISIONS)('the module published as $identifier revision $revision
   }
 
   function newWriter(): Writer {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- loads a module this test compiled at run time
     loaded ??= require(compiled.modulePath) as AgentModule
     return new loaded.PagerDutySignals({ plugin: PLUGIN, storagePath, log: { warn: (message) => warnings.push(message) } })
   }
@@ -349,6 +350,7 @@ describe.each(REVISIONS.filter((entry) => entry.revision >= 2))('the fixes publi
   }
 
   function newWriter(): CurrentWriter {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- loads a module this test compiled at run time
     const loaded = require(modulePath) as { PagerDutySignals: new (options: unknown) => CurrentWriter }
     return new loaded.PagerDutySignals({ plugin: PLUGIN, storagePath, log: { warn: (message: string) => warnings.push(message) } })
   }
@@ -424,6 +426,7 @@ describe.each(REVISIONS.filter((entry) => entry.revision >= 2))('the fixes publi
   })
 
   it('turns itself off with one warning when the plugin name is not a package name, and creates nothing', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- loads a module this test compiled at run time
     const loaded = require(modulePath) as { PagerDutySignals: new (options: unknown) => CurrentWriter }
     const writer = new loaded.PagerDutySignals({ plugin: 'Homebridge-Example', storagePath, log: { warn: (message: string) => warnings.push(message) } })
     writer.write('leak', { active: true, severity: 'critical', summary: 'Leak' })
@@ -491,8 +494,9 @@ describe.each(REVISIONS.filter((entry) => entry.revision >= 2))('the fixes publi
   })
 
   it('without node:sqlite, warns once and creates nothing', () => {
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- kept only to be put back, never called unbound
     const original = process.getBuiltinModule
-    process.getBuiltinModule = (() => undefined) as typeof process.getBuiltinModule
+    process.getBuiltinModule = (() => undefined)
     try {
       const writer = newWriter()
       writer.write('leak', { active: true, severity: 'critical', summary: 'Leak' })

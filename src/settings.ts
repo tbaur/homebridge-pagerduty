@@ -318,6 +318,7 @@ export function readPluginVersion(log?: PluginLogger): string {
     return cachedVersion
   }
   try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- package.json is outside rootDir, so it cannot be imported
     const pkg = require('../package.json') as { version?: unknown }
     cachedVersion = typeof pkg.version === 'string' && pkg.version.length > 0
       ? pkg.version

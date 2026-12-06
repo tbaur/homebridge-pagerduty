@@ -53,6 +53,6 @@ describe('tightenToOwner', () => {
     const file = join(dir, 'file')
     writeFileSync(file, '')
 
-    expect(() => tightenToOwner(join(file, 'below-a-file'), 0o700)).toThrow(expect.objectContaining({ code: 'ENOTDIR' }))
+    expect(() => tightenToOwner(join(file, 'below-a-file'), 0o700)).toThrow(/ENOTDIR/)
   })
 })

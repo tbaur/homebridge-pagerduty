@@ -74,7 +74,7 @@ function layoutNodes(items: (string | LayoutNode)[]): (string | LayoutNode)[] {
 /** Resolve `signals["a"].signals["b"].summary` the way Config UI X does, against the schema. */
 function resolveKey(screen: Screen, key: string): Node | undefined {
   const segments = [...key.matchAll(/(?:^|\.)([A-Za-z]+)|\[("(?:[^"\\]|\\.)*")\]/g)]
-    .map((match) => match[1] ?? JSON.parse(match[2]!) as string)
+    .map((match) => match[1] ?? JSON.parse(match[2]) as string)
   let node: Node | undefined = { properties: screen.schema.properties }
   for (const segment of segments) {
     node = node?.properties?.[segment]
@@ -83,6 +83,7 @@ function resolveKey(screen: Screen, key: string): Node | undefined {
 }
 
 function condition(node: LayoutNode): (model: unknown) => boolean {
+  // eslint-disable-next-line @typescript-eslint/no-implied-eval -- runs the settings screen's condition the way Config UI X does
   return new Function('model', 'arrayIndices', node.condition!.functionBody) as (model: unknown) => boolean
 }
 
@@ -104,7 +105,7 @@ describe('buildDynamicSchema', () => {
     )
 
     expect(Object.keys(pluginSignals(screen))).toEqual(['@scope:homebridge-x', 'homebridge-example', 'homebridge-saved'])
-    expect(Object.keys(pluginSignals(screen)['homebridge-example']!.properties!.signals!.properties!)).toEqual(['auth-failed', 'cloud-offline'])
+    expect(Object.keys(pluginSignals(screen)['homebridge-example'].properties!.signals.properties!)).toEqual(['auth-failed', 'cloud-offline'])
     expect(fieldset(screen).items!.map((item) => (item as LayoutNode).title)).toEqual(['@scope/homebridge-x', 'homebridge-example', 'homebridge-saved'])
   })
 
@@ -113,7 +114,7 @@ describe('buildDynamicSchema', () => {
     const screen = build([], [allowedPlugin('homebridge-saved', [signal({ signal: 'kept' })])], held)
 
     expect(Object.keys(pluginSignals(screen))).toEqual(['homebridge-held', 'homebridge-saved'])
-    expect(Object.keys(pluginSignals(screen)['homebridge-saved']!.properties!.signals!.properties!)).toEqual(['door', 'kept'])
+    expect(Object.keys(pluginSignals(screen)['homebridge-saved'].properties!.signals.properties!)).toEqual(['door', 'kept'])
   })
 
   it('offers the plugin text as the default title, and leaves it out when it would fail validation', () => {
@@ -121,21 +122,21 @@ describe('buildDynamicSchema', () => {
       entry('homebridge-example', 'clean', '  Cloud is down  '),
       entry('homebridge-example', 'newline', 'Line one\nLine two'),
     ])
-    const signals = pluginSignals(screen)['homebridge-example']!.properties!.signals!.properties!
+    const signals = pluginSignals(screen)['homebridge-example'].properties!.signals.properties!
 
-    expect(signals.clean!.properties!.summary!.default).toBe('Cloud is down')
-    expect(signals.newline!.properties!.summary).not.toHaveProperty('default')
-    expect(signals.clean!.properties!.switchName!.default).toBe('Clean')
+    expect(signals.clean.properties!.summary.default).toBe('Cloud is down')
+    expect(signals.newline.properties!.summary).not.toHaveProperty('default')
+    expect(signals.clean.properties!.switchName.default).toBe('Clean')
   })
 
   it('shows the severity the plugin set, and a different choice replaces it', () => {
     const screen = build([entry('homebridge-example', 'door', 'Plugin text', 'warning')])
-    const door = pluginSignals(screen)['homebridge-example']!.properties!.signals!.properties!.door!
+    const door = pluginSignals(screen)['homebridge-example'].properties!.signals.properties!.door
     const select = severitySelect(screen)
 
     expect(door.required).toEqual(['severity'])
-    expect(door.properties!.severity!.default).toBe('plugin')
-    expect(door.properties!.severity!.enum).toEqual(select.titleMap!.map((choice) => choice.value))
+    expect(door.properties!.severity.default).toBe('plugin')
+    expect(door.properties!.severity.enum).toEqual(select.titleMap!.map((choice) => choice.value))
     expect(select.titleMap).toEqual([
       { value: 'critical', name: 'Critical' },
       { value: 'error', name: 'Error' },
@@ -150,10 +151,10 @@ describe('buildDynamicSchema', () => {
       [entry('homebridge-example', 'door', 'Plugin text', 'warning')],
       [allowedPlugin('homebridge-example', [signal({ signal: 'door', severity: 'error' })])],
     )
-    const door = pluginSignals(screen)['homebridge-example']!.properties!.signals!.properties!.door!
+    const door = pluginSignals(screen)['homebridge-example'].properties!.signals.properties!.door
 
-    expect(door.properties!.severity!.default).toBe('error')
-    expect(door.properties!.severity!.enum).toEqual(['critical', 'error', 'warning', 'info'])
+    expect(door.properties!.severity.default).toBe('error')
+    expect(door.properties!.severity.enum).toEqual(['critical', 'error', 'warning', 'info'])
     expect(severitySelect(screen).titleMap).toEqual([
       { value: 'critical', name: 'Critical' },
       { value: 'error', name: 'Error' },
@@ -164,9 +165,9 @@ describe('buildDynamicSchema', () => {
 
   it('shows Critical when the plugin has not written a severity yet', () => {
     const screen = build([], [allowedPlugin('homebridge-example', [signal({ signal: 'door' })])])
-    const door = pluginSignals(screen)['homebridge-example']!.properties!.signals!.properties!.door!
+    const door = pluginSignals(screen)['homebridge-example'].properties!.signals.properties!.door
 
-    expect(door.properties!.severity!.default).toBe('plugin')
+    expect(door.properties!.severity.default).toBe('plugin')
     expect(severitySelect(screen).titleMap).toEqual([
       { value: 'plugin', name: 'Critical' },
       { value: 'error', name: 'Error' },
@@ -241,7 +242,7 @@ describe('buildDynamicSchema', () => {
 
     expect(plugins).toHaveLength(20)
     expect(plugins).toContain('homebridge-z')
-    expect(Object.keys(pluginSignals(screen)['homebridge-a00']!.properties!.signals!.properties!)).toHaveLength(50)
+    expect(Object.keys(pluginSignals(screen)['homebridge-a00'].properties!.signals.properties!)).toHaveLength(50)
   })
 })
 

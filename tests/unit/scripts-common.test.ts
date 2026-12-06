@@ -27,7 +27,7 @@ const SCRIPTS = join(__dirname, '..', '..', 'scripts')
 
 interface CommonLib {
   parseFlags(argv: string[], known: Record<string, string>): Record<string, unknown>
-  consumeHiddenChunk(value: string, chunk: string | Buffer): { value: string; done: boolean; cancelled: boolean }
+  consumeHiddenChunk: (value: string, chunk: string | Buffer) => { value: string; done: boolean; cancelled: boolean }
   checkRoutingKey(value: string): { ok: true; key: string } | { ok: false; reason: string }
 }
 
@@ -48,10 +48,12 @@ interface ReferenceWriter {
 }
 
 function common(): CommonLib {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- loads a script that has no TypeScript build
   return require(join(SCRIPTS, 'lib', 'common.js')) as CommonLib
 }
 
 function writer(): ReferenceWriter {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- loads a script that has no TypeScript build
   return require(join(SCRIPTS, 'reference-writer.js')) as ReferenceWriter
 }
 
