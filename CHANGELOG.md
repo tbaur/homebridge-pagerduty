@@ -1,5 +1,33 @@
 # Changelog
 
+## [2.3.0](https://github.com/tbaur/homebridge-pagerduty/compare/v2.2.0...v2.3.0) (2026-12-06)
+
+
+### Features
+
+* publish revision 2 of the signal writer module ([#50](https://github.com/tbaur/homebridge-pagerduty/issues/50)) ([c8cb8c6](https://github.com/tbaur/homebridge-pagerduty/commit/c8cb8c689d0f117eb6482e60d66a21b76a9ef6c2))
+
+
+### Bug Fixes
+
+* end a maintenance window that has no end time ([#61](https://github.com/tbaur/homebridge-pagerduty/issues/61)) ([6dd9e71](https://github.com/tbaur/homebridge-pagerduty/commit/6dd9e7120f7c4a69bd8503ac6b9ce30185d92492))
+* forget a removed alert level so adding it back does not page ([#48](https://github.com/tbaur/homebridge-pagerduty/issues/48)) ([0bad305](https://github.com/tbaur/homebridge-pagerduty/commit/0bad305e600605169f233f214403df27552c1b22))
+* hold config entries past a limit instead of dropping them ([#59](https://github.com/tbaur/homebridge-pagerduty/issues/59)) ([cb2095e](https://github.com/tbaur/homebridge-pagerduty/commit/cb2095e75d8f44966a8abd58b0d9a5bfbd9b87fe))
+* keep only the newest corrupt state files ([#62](https://github.com/tbaur/homebridge-pagerduty/issues/62)) ([a9be090](https://github.com/tbaur/homebridge-pagerduty/commit/a9be090d7190f5ea5481aedca186b6fbac8070db))
+* keep paging when an alert name or source is unusable ([#45](https://github.com/tbaur/homebridge-pagerduty/issues/45)) ([b0fb944](https://github.com/tbaur/homebridge-pagerduty/commit/b0fb944b3c0323e071a5da55a257a7d7930883bb))
+* keep two instances off one storage directory after a lock race ([#44](https://github.com/tbaur/homebridge-pagerduty/issues/44)) ([ef0b4a2](https://github.com/tbaur/homebridge-pagerduty/commit/ef0b4a241102b8cc6ce1054a18e08f2314f0c211))
+* read signal summaries the table accepts ([#49](https://github.com/tbaur/homebridge-pagerduty/issues/49)) ([828c2a2](https://github.com/tbaur/homebridge-pagerduty/commit/828c2a2c8d70eb1aceb7d8a0bb08e09a39eda877))
+* report state write failures and delivery faults clearly ([#51](https://github.com/tbaur/homebridge-pagerduty/issues/51)) ([b748324](https://github.com/tbaur/homebridge-pagerduty/commit/b7483242395c7432f35963cdac85fa6fed57fe77))
+* say what to do in each error line ([#63](https://github.com/tbaur/homebridge-pagerduty/issues/63)) ([2470ff9](https://github.com/tbaur/homebridge-pagerduty/commit/2470ff9432f30975582f3377f819e7d1af608c0d))
+* send a page that turns on while a recovery resolve is pending ([#46](https://github.com/tbaur/homebridge-pagerduty/issues/46)) ([f28e25f](https://github.com/tbaur/homebridge-pagerduty/commit/f28e25f42cf995da3b0616d3f4cefb0127ca6c89))
+* tighten the plugin's folders to owner-only ([#53](https://github.com/tbaur/homebridge-pagerduty/issues/53)) ([f900d62](https://github.com/tbaur/homebridge-pagerduty/commit/f900d62624faa381e276d4b6cf0868e419ee56de))
+* treat null as not set in every setting ([#60](https://github.com/tbaur/homebridge-pagerduty/issues/60)) ([9269a67](https://github.com/tbaur/homebridge-pagerduty/commit/9269a67e3e26588371b75483762604620d4550d9))
+
+
+### Performance Improvements
+
+* batch state writes for signal summary changes ([#52](https://github.com/tbaur/homebridge-pagerduty/issues/52)) ([1338c13](https://github.com/tbaur/homebridge-pagerduty/commit/1338c13a7eb2b46043d1ce1597892956c8053f93))
+
 ## [2.2.0](https://github.com/tbaur/homebridge-pagerduty/compare/v2.1.1...v2.2.0) (2026-11-28)
 
 
