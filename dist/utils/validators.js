@@ -194,9 +194,6 @@ function validateSignalPlugins(value, warnings) {
         else if (plugins.some((existing) => existing.plugin === plugin) || held.plugins.includes(plugin)) {
             warnings.push(`signals: ${plugin} appears twice; the second entry is skipped`);
         }
-        else if (plugins.length + held.plugins.length >= settings_1.MAX_SIGNAL_PLUGINS) {
-            warnings.push(`signals: at most ${settings_1.MAX_SIGNAL_PLUGINS} plugins are read; ${plugin} skipped`);
-        }
         else if (!isPlainObject(entry)) {
             warnings.push(`signals.${(0, schema_1.pluginConfigKey)(plugin)} is not an object; ${HELD}`);
             held.plugins.push(plugin);
@@ -219,21 +216,15 @@ function validateSignalPlugin(plugin, entry, context) {
         held.switches.plugins.push(plugin);
     }
     const signals = [];
-    let read = 0;
     for (const [name, settings] of Object.entries(isPlainObject(entry.signals) ? entry.signals : {})) {
         if (!(0, schema_1.isValidSignalName)(name)) {
             warnings.push(`${label}: ${(0, redact_1.forLog)(name)} is not a signal name; skipped`);
         }
-        else if (read >= settings_1.MAX_SIGNALS_PER_PLUGIN) {
-            warnings.push(`${label}: at most ${settings_1.MAX_SIGNALS_PER_PLUGIN} signals are read; ${name} skipped`);
-        }
         else if (!isPlainObject(settings)) {
-            read += 1;
             warnings.push(`${label}.signals.${name} is not an object; it pages with the plugin's settings, and its switch is ${SWITCH_KEPT}`);
             held.switches.signals.push((0, schema_1.signalRefKey)({ plugin, signal: name }));
         }
         else {
-            read += 1;
             signals.push(validateSignalSettings({ plugin, signal: name }, settings, context));
         }
     }
@@ -310,11 +301,8 @@ function validateAlerts(value, errors, warnings) {
         errors.push('alerts must be a list');
         return { alerts, heldAlertIds };
     }
-    if (value.length > settings_1.MAX_ALERTS) {
-        errors.push(`at most ${settings_1.MAX_ALERTS} alerts are supported; found ${value.length}`);
-        return { alerts, heldAlertIds };
-    }
     const seen = new Set();
+    const overLimit = [];
     value.forEach((entry, index) => {
         const outcome = validateAlert(entry, index, warnings);
         if (outcome.kind === 'skip') {
@@ -326,13 +314,22 @@ function validateAlerts(value, errors, warnings) {
             return;
         }
         seen.add(id);
-        if (outcome.kind === 'ok') {
+        if (outcome.kind === 'ok' && alerts.length < settings_1.MAX_ALERTS) {
             alerts.push(outcome.alert);
         }
         else {
+            // Past the limit, an alert is held like an invalid one: the others keep
+            // paging, and nothing it had open or in HomeKit is removed.
+            if (outcome.kind === 'ok') {
+                overLimit.push(id);
+            }
             heldAlertIds.push(id);
         }
     });
+    if (overLimit.length > 0) {
+        const names = overLimit.length === 1 ? overLimit[0] : `${overLimit.slice(0, -1).join(', ')} and ${overLimit.at(-1)}`;
+        warnings.push(`at most ${settings_1.MAX_ALERTS} alerts page; ${names} ${overLimit.length === 1 ? 'is' : 'are'} held until the list is shorter (nothing is sent or removed)`);
+    }
     return { alerts, heldAlertIds };
 }
 function validateAlert(entry, index, warnings) {

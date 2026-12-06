@@ -31,7 +31,7 @@ function formatStartupReport(input) {
         lines.push(`Alert switch: ${alert.id} (${notes.join('; ')})`);
     }
     for (const id of config.heldAlertIds) {
-        lines.push(`Alert switch: ${id} held until its entry is fixed; its switches show No Response`);
+        lines.push(`Alert switch: ${id} held, as the warning above says; its switches show No Response`);
     }
     if (config.heldSignals.all) {
         lines.push('Plugin Signals held until the signals setting is fixed; nothing is sent or removed for any plugin');

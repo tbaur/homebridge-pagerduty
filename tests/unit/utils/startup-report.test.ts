@@ -58,7 +58,7 @@ describe('formatStartupReport', () => {
       'Alert switch: leak (critical)',
       'Alert switch: freezer (warning, critical)',
       'Alert switch: sump (error)',
-      'Alert switch: garage-door held until its entry is fixed; its switches show No Response',
+      'Alert switch: garage-door held, as the warning above says; its switches show No Response',
       'Maintenance switch: House Work; turns off after 120 min',
       'Delivery sensor: Paging Health',
     ])
