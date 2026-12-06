@@ -222,7 +222,7 @@ The first command opens an alert, and the second resolves it.
 - **It reads only rows from allowed plugins,** up to 1000, newest first. Rows from other plugins cannot crowd yours out of the read.
 - **It also reads the names and summaries of every plugin's signals,** for the settings screen. That text is only ever a field's starting value.
 - **Only a change to `active`, `severity` or `summary` sends anything.** A new `updated_at` on its own does not, and neither does a new `summary` once the user has set their own PagerDuty Message for that signal.
-- **A row that fails validation is ignored,** with a `debug` log line.
+- **A row that fails validation is ignored,** with a `debug` log line. A summary longer than PagerDuty accepts is cut to fit, not ignored.
 - **A read error never resolves an alert.** If the file is missing, locked or damaged, the last rows read stay in force. The plugin logs a `warn` at most once an hour, and its delivery sensor opens after 5 minutes. A locked store is normal for a moment, so it logs its first `warn` only once it has been locked for 5 minutes.
 - **One bad row cannot stop the others.** A value too large for a JavaScript number, such as `updated_at` in nanoseconds, is read without failing the poll.
 - **A replaced file is noticed.** The plugin checks the file's device and inode numbers on every poll, and reopens the file when they change.

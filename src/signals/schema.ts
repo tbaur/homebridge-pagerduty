@@ -16,6 +16,7 @@
 import { CONTROL_CHARACTERS, MAX_SUMMARY_LENGTH, PLUGIN_NAME } from '../settings'
 import type { CatalogEntry, SignalRef, SignalRow } from '../types'
 import { isSeverity } from '../types'
+import { cutToLength } from '../utils/text'
 
 /** The schema, verbatim. See the file header before changing a character. */
 export const SIGNAL_SCHEMA_SQL = `PRAGMA journal_mode = WAL;
@@ -152,14 +153,16 @@ export function validateCatalogEntry(raw: Record<string, unknown>): CatalogEntry
 }
 
 /**
- * The summary with each run of control characters replaced by a space, or
- * undefined when it is not 1 to 1024 characters of text. The text is sent on to
- * PagerDuty and may be logged, so control characters never get past this point.
- * They are replaced rather than rejected, because a rejected row is a missed page.
+ * The summary with each run of control characters replaced by a space and cut
+ * to PagerDuty's limit, or undefined when it is not text. The text is sent on
+ * to PagerDuty and may be logged, so control characters never get past this
+ * point. A long summary is cut rather than rejected, because a rejected row is
+ * a missed page: the table counts characters, and a summary it accepts can be
+ * longer in the UTF-16 units that the limit here counts.
  */
 function cleanSummaryText(value: unknown): string | undefined {
-  if (typeof value !== 'string' || value.length < 1 || value.length > MAX_SUMMARY_LENGTH) {
+  if (typeof value !== 'string' || value.length < 1) {
     return undefined
   }
-  return value.replace(CONTROL_CHARACTER_RUNS, ' ')
+  return cutToLength(value.replace(CONTROL_CHARACTER_RUNS, ' '), MAX_SUMMARY_LENGTH)
 }
