@@ -46,6 +46,16 @@ class StateStore {
      * after the one in progress, not one each.
      */
     queued;
+    /** The newest snapshot handed to a write, so a retry writes the latest state. */
+    latest;
+    /** Why the last write failed, until one succeeds. */
+    writeError;
+    lastErrorLogAt = Number.NEGATIVE_INFINITY;
+    retry;
+    /** The wait before the next retry. Doubles while writes keep failing, up to an hour. */
+    retryDelayMs = settings_1.STATE_WRITE_RETRY_MS;
+    /** Set by {@link close}: no write starts after it, so a stopped instance cannot overwrite another's file. */
+    closed = false;
     /**
      * What a dry-run save puts back. Delivery and the key fingerprint are loaded
      * from disk. {@link retainDelivered} can add resolve-sweep records on top,
@@ -81,7 +91,7 @@ class StateStore {
         }
         const state = parseState(raw);
         if (state === undefined) {
-            this.moveAside();
+            this.moveAside(newerStateVersion(raw));
             return { state: (0, model_1.emptyState)(), outcome: 'corrupt' };
         }
         this.diskBook = {
@@ -101,17 +111,42 @@ class StateStore {
     retainDelivered(delivered) {
         this.diskBook.delivered = { ...this.diskBook.delivered, ...structuredClone(delivered) };
     }
+    /** False from a failed write until a write succeeds. */
+    get writable() {
+        return this.writeError === undefined;
+    }
     /**
      * Persist a snapshot. Writes are serialized, so the file always ends up
      * holding the most recent one. Saves that arrive while a write is in progress
      * are merged: only the newest of them is written next, because each one
-     * holds the whole state. Never rejects: a failed write is logged, and the
-     * next change writes the whole state again.
+     * holds the whole state. Never rejects: a failed write is logged at most
+     * hourly and tried again after {@link STATE_WRITE_RETRY_MS}, doubling while
+     * it keeps failing, and any later change writes the whole state again.
      */
     save(state) {
         const snapshot = this.options.persistDelivery
             ? structuredClone(state)
             : { ...structuredClone(state), ...structuredClone(this.diskBook) };
+        return this.enqueue(snapshot);
+    }
+    /** Resolves once every queued write has finished. */
+    flush() {
+        return this.chain;
+    }
+    /** Cancel a pending retry, finish every queued write, and start no more. */
+    close() {
+        this.closed = true;
+        clearTimeout(this.retry);
+        this.retry = undefined;
+        return this.chain;
+    }
+    enqueue(snapshot) {
+        if (this.closed) {
+            return this.chain;
+        }
+        this.latest = snapshot;
+        clearTimeout(this.retry);
+        this.retry = undefined;
         if (this.queued !== undefined) {
             this.queued = snapshot;
             return this.chain;
@@ -123,27 +158,65 @@ class StateStore {
             this.queued = undefined;
             return this.write(this.options.path, next, settings_1.PRIVATE_FILE_MODE);
         })
-            .catch((error) => {
-            this.options.log.error(`state file could not be written: ${(0, errors_1.describeError)(error)}`);
-        });
+            .then(() => this.written(), (error) => this.failed(error));
         return this.chain;
     }
-    /** Resolves once every queued write has finished. */
-    flush() {
-        return this.chain;
+    written() {
+        clearTimeout(this.retry);
+        this.retry = undefined;
+        this.retryDelayMs = settings_1.STATE_WRITE_RETRY_MS;
+        if (this.writeError !== undefined) {
+            this.writeError = undefined;
+            this.options.log.info('state file written again');
+        }
     }
-    moveAside() {
+    /** The disk refused a write. Paging carries on from memory, so say so and try again later. */
+    failed(error) {
+        const detail = (0, errors_1.describeError)(error);
+        const now = this.now();
+        if (this.writeError === undefined || now - this.lastErrorLogAt >= settings_1.OUTAGE_REWARN_MS) {
+            this.lastErrorLogAt = now;
+            this.options.log.error(`state file could not be written (${detail}); paging continues, `
+                + 'but check that the Homebridge storage directory is writable and not full');
+        }
+        this.writeError = detail;
+        if (!this.closed && this.retry === undefined && this.latest !== undefined) {
+            const latest = this.latest;
+            const delayMs = this.retryDelayMs;
+            this.retryDelayMs = Math.min(delayMs * 2, settings_1.OUTAGE_REWARN_MS);
+            this.retry = setTimeout(() => {
+                this.retry = undefined;
+                void this.enqueue(latest);
+            }, delayMs);
+            this.retry.unref();
+        }
+    }
+    moveAside(newerVersion) {
         const aside = `${this.options.path}.corrupt-${this.now()}`;
+        const what = newerVersion === undefined
+            ? 'state file was unreadable'
+            : `state file was written by a newer version of this plugin (state version ${newerVersion})`;
         try {
             (0, node_fs_1.renameSync)(this.options.path, aside);
-            this.options.log.warn(`state file was unreadable; moved aside and starting empty: ${aside}`);
+            this.options.log.warn(`${what}; moved aside and starting empty: ${aside}`);
         }
         catch (error) {
-            this.options.log.warn(`state file was unreadable and could not be moved aside (${(0, errors_1.describeError)(error)}); starting empty`);
+            this.options.log.warn(`${what} and could not be moved aside (${(0, errors_1.describeError)(error)}); starting empty`);
         }
     }
 }
 exports.StateStore = StateStore;
+/** The state version a file says it has, when that is newer than this version reads. */
+function newerStateVersion(raw) {
+    try {
+        const parsed = JSON.parse(raw);
+        const version = isRecord(parsed) ? parsed.version : undefined;
+        return typeof version === 'number' && Number.isInteger(version) && version > model_1.STATE_VERSION ? version : undefined;
+    }
+    catch {
+        return undefined;
+    }
+}
 function isRecord(value) {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

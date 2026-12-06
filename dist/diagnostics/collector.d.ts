@@ -37,7 +37,7 @@ export declare class DiagnosticsCollector {
     apiRequest(durationMs: number, ok: boolean): void;
     /** Nearest-rank percentile (0..100) over the recent-latency window. */
     percentile(p: number): number;
-    /** Degraded while pages are not going out, PagerDuty is unreachable, or the store is unreadable. */
+    /** Degraded while pages are not going out, PagerDuty is unreachable, the store is unreadable, or state cannot be saved. */
     rollup(gauges: DeliveryGauges): HealthRollup;
     /** Per-interval request deltas plus absolute gauges. */
     buildHeartbeat(gauges: DeliveryGauges): DiagnosticsSnapshot;

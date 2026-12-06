@@ -51,6 +51,16 @@ export declare class StateStore {
      * after the one in progress, not one each.
      */
     private queued;
+    /** The newest snapshot handed to a write, so a retry writes the latest state. */
+    private latest;
+    /** Why the last write failed, until one succeeds. */
+    private writeError;
+    private lastErrorLogAt;
+    private retry;
+    /** The wait before the next retry. Doubles while writes keep failing, up to an hour. */
+    private retryDelayMs;
+    /** Set by {@link close}: no write starts after it, so a stopped instance cannot overwrite another's file. */
+    private closed;
     /**
      * What a dry-run save puts back. Delivery and the key fingerprint are loaded
      * from disk. {@link retainDelivered} can add resolve-sweep records on top,
@@ -68,16 +78,25 @@ export declare class StateStore {
      * them: nothing was sent.
      */
     retainDelivered(delivered: PersistedState['delivered']): void;
+    /** False from a failed write until a write succeeds. */
+    get writable(): boolean;
     /**
      * Persist a snapshot. Writes are serialized, so the file always ends up
      * holding the most recent one. Saves that arrive while a write is in progress
      * are merged: only the newest of them is written next, because each one
-     * holds the whole state. Never rejects: a failed write is logged, and the
-     * next change writes the whole state again.
+     * holds the whole state. Never rejects: a failed write is logged at most
+     * hourly and tried again after {@link STATE_WRITE_RETRY_MS}, doubling while
+     * it keeps failing, and any later change writes the whole state again.
      */
     save(state: PersistedState): Promise<void>;
     /** Resolves once every queued write has finished. */
     flush(): Promise<void>;
+    /** Cancel a pending retry, finish every queued write, and start no more. */
+    close(): Promise<void>;
+    private enqueue;
+    private written;
+    /** The disk refused a write. Paging carries on from memory, so say so and try again later. */
+    private failed;
     private moveAside;
 }
 /**

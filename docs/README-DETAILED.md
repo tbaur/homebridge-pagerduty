@@ -339,7 +339,7 @@ Health: healthy | open 1 | pending 0 | held 0 | store ok | api p50 120ms p95 300
 - `store`: shown only when a plugin is allowed to page.
 - `api`: request latency over the last 200 requests, and requests and errors since the previous line.
 
-When health changes, the plugin logs a line such as `Health degraded: degraded [pagerDutyUnreachable]` at `warn`, or `Health recovered: healthy` at `info`. The reasons are `deliveryFault`, `pagerDutyUnreachable`, `eventRejected` and `signalStoreUnreadable`. A `Diagnostics start` and `Diagnostics stop` line include a summary of the configuration as it runs after validation, so a clamped or defaulted value shows as the value in use. The integration key is shown only as present.
+When health changes, the plugin logs a line such as `Health degraded: degraded [pagerDutyUnreachable]` at `warn`, or `Health recovered: healthy` at `info`. The reasons are `deliveryFault`, `pagerDutyUnreachable`, `eventRejected`, `signalStoreUnreadable` and `stateUnwritable`. The last means the state file cannot be saved: paging continues, but check that the storage directory is writable and not full. A `Diagnostics start` and `Diagnostics stop` line include a summary of the configuration as it runs after validation, so a clamped or defaulted value shows as the value in use. The integration key is shown only as present.
 
 With `options.structuredLogs`, each report is also logged as one JSON line for log tooling.
 

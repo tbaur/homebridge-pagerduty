@@ -22,6 +22,7 @@ import { FAKE_ROUTING_KEY } from '../../helpers/secrets'
 
 const HEALTHY: DeliveryGauges = {
   openAlerts: 1, pending: 0, heldByMaintenance: 0, damped: 0, rejected: 0, deliveryFault: false, storeOk: null, outage: false,
+  stateWritable: true,
 }
 
 const CONFIG = resolvedConfig({
@@ -68,9 +69,9 @@ describe('DiagnosticsCollector', () => {
 
   it('rolls up each degraded condition', () => {
     expect(collector().rollup(HEALTHY)).toEqual({ health: 'healthy', reasons: [] })
-    expect(collector().rollup({ ...HEALTHY, deliveryFault: true, outage: true, rejected: 1, storeOk: false })).toEqual({
+    expect(collector().rollup({ ...HEALTHY, deliveryFault: true, outage: true, rejected: 1, storeOk: false, stateWritable: false })).toEqual({
       health: 'degraded',
-      reasons: ['deliveryFault', 'pagerDutyUnreachable', 'eventRejected', 'signalStoreUnreadable'],
+      reasons: ['deliveryFault', 'pagerDutyUnreachable', 'eventRejected', 'signalStoreUnreadable', 'stateUnwritable'],
     })
   })
 
@@ -137,6 +138,8 @@ describe('format', () => {
     expect(formatDiagnosticLine(report)).toBe('Health: healthy | open 1 | pending 0 | held 0 | api p50 0ms p95 0ms (req 0, err 0)')
     expect(formatDiagnosticLine({ ...report, delivery: { ...HEALTHY, storeOk: true } })).toContain('| store ok |')
     expect(formatDiagnosticLine({ ...report, delivery: { ...HEALTHY, storeOk: false } })).toContain('| store unreadable |')
+    expect(formatDiagnosticLine({ ...report, delivery: { ...HEALTHY, stateWritable: false } })).toContain('| state unwritable |')
+    expect(formatDiagnosticLine({ ...report, delivery: HEALTHY })).not.toContain('state')
   })
 
   it('renders a transition as the state alone', () => {

@@ -349,7 +349,24 @@ describe('Sender', () => {
     h.sender.wake()
     await settle()
 
-    expect(h.log.lines('error')).toEqual(['sender stopped unexpectedly: boom'])
+    expect(h.log.lines('error')).toEqual(['sender stopped unexpectedly (boom); it starts again on its own. Please report this with the log'])
+  })
+
+  it('logs a sender that keeps stopping at error once an hour, and at debug in between', async () => {
+    const h = harness({ nextAction: () => { throw new Error('boom') } })
+    const line = 'sender stopped unexpectedly (boom); it starts again on its own. Please report this with the log'
+
+    h.sender.wake()
+    await settle()
+    h.clock.now = 5_000
+    h.sender.wake()
+    await settle()
+    h.clock.now = 60 * 60 * 1_000
+    h.sender.wake()
+    await settle()
+
+    expect(h.log.lines('error')).toEqual([line, line])
+    expect(h.log.lines('debug')).toEqual([line])
   })
 
   it('uses the real clock, randomness and sleep by default', async () => {

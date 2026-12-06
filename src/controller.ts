@@ -119,6 +119,7 @@ export class AlertController {
   /** Plugin, signal, and severity. A new summary does not refresh the settings screen. */
   private catalogStamp = ''
   private lastStoreWarnAt = 0
+  private lastIncompleteWarnAt = Number.NEGATIVE_INFINITY
   private pendingRowSweep = false
   private started = false
   private stopped = false
@@ -193,7 +194,14 @@ export class AlertController {
     this.handleDeadlines()
     this.persist()
     this.startSignals()
-    this.timers.health = setInterval(() => this.updateFault(), DELIVERY_HEALTH_TICK_MS)
+    // Also wakes the sender, so a sender that stopped on an unexpected error
+    // starts again without waiting for the next change.
+    this.timers.health = setInterval(() => {
+      this.updateFault()
+      if (this.plan.sendable.length > 0) {
+        this.sender.wake()
+      }
+    }, DELIVERY_HEALTH_TICK_MS)
     this.timers.health.unref()
     this.started = true
     this.kick()
@@ -209,7 +217,7 @@ export class AlertController {
     this.abort.abort()
     await this.sender.stop()
     this.reader?.close()
-    await this.store.flush()
+    await this.store.close()
   }
 
   /** Called after any change HomeKit should see. */
@@ -285,11 +293,6 @@ export class AlertController {
     return this.fault
   }
 
-  /** `rejected` when the only problem is a refused event. */
-  deliveryFaultReport(): DeliveryFaultReport {
-    return this.faultReport
-  }
-
   /** Live counts for diagnostics. */
   gauges(): DeliveryGauges {
     return {
@@ -301,6 +304,7 @@ export class AlertController {
       deliveryFault: this.fault,
       storeOk: this.allowed.length === 0 ? null : this.storeUnreadableSince === null,
       outage: this.sender.inOutage,
+      stateWritable: this.store.writable,
     }
   }
 
@@ -525,9 +529,26 @@ export class AlertController {
     if (fault === this.fault && report === this.faultReport) {
       return
     }
+    this.logFault(report)
     this.fault = fault
     this.faultReport = report
     this.notify()
+  }
+
+  /**
+   * One line per change, logged here rather than by the sensor, so it appears
+   * when the sensor is turned off too. A lone rejection says that other pages
+   * still send.
+   */
+  private logFault(report: DeliveryFaultReport): void {
+    const sensor = this.config.options.deliveryFaultSensor
+    if (report === 'none') {
+      this.log.info(`pages are going out again${sensor ? '; delivery sensor closed' : ''}`)
+    } else if (report === 'rejected') {
+      this.log.warn(`PagerDuty rejected a page${sensor ? '; delivery sensor open' : ''}. Other pages still send`)
+    } else {
+      this.log.warn(`pages are not going out${sensor ? '; delivery sensor open' : ''}`)
+    }
   }
 
   private notify(): void {
@@ -630,7 +651,13 @@ export class AlertController {
       this.log.debug(`signal store: ${result.invalidRows} row(s) failed validation and were ignored`)
     }
     if (!result.complete) {
-      this.log.warn('signal store holds more rows than are read; rows that have gone are not cleared until it shrinks')
+      const line = 'signal store holds more rows than are read; rows that have gone are not cleared until it shrinks'
+      if (this.now() - this.lastIncompleteWarnAt >= OUTAGE_REWARN_MS) {
+        this.lastIncompleteWarnAt = this.now()
+        this.log.warn(line)
+      } else {
+        this.log.debug(line)
+      }
     }
     const state = this.requireState()
     const applied = applyRows(state, {

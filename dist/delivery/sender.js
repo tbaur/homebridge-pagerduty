@@ -50,6 +50,7 @@ class Sender {
     failures = 0;
     outageSince = null;
     lastOutageWarnAt = 0;
+    lastCrashLogAt = Number.NEGATIVE_INFINITY;
     attemptedDuringOutage = new Set();
     loop = Promise.resolve();
     constructor(deps) {
@@ -103,7 +104,17 @@ class Sender {
             }
         }
         catch (error) {
-            this.deps.log.error(`sender stopped unexpectedly: ${(0, errors_1.describeError)(error)}`);
+            // The controller's health check starts the sender again, so a fault
+            // that recurs would otherwise log an error every few seconds.
+            const line = `sender stopped unexpectedly (${(0, errors_1.describeError)(error)}); it starts again on its own. Please report this with the log`;
+            const now = this.now();
+            if (now - this.lastCrashLogAt >= settings_1.OUTAGE_REWARN_MS) {
+                this.lastCrashLogAt = now;
+                this.deps.log.error(line);
+            }
+            else {
+                this.deps.log.debug(line);
+            }
         }
         finally {
             this.running = false;

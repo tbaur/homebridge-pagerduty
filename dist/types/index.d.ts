@@ -242,6 +242,8 @@ export interface DeliveryGauges {
     /** Null when the signal store is not in use. */
     storeOk: boolean | null;
     outage: boolean;
+    /** False while the state file cannot be written. Paging continues from memory. */
+    stateWritable: boolean;
 }
 /** One opt-in diagnostics report. */
 export interface DiagnosticsSnapshot {

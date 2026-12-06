@@ -146,6 +146,13 @@ export const MAX_RETRY_AFTER_MS = 900_000
  */
 export const OUTAGE_REWARN_MS = 60 * 60 * 1_000
 
+/**
+ * Wait before writing the state file again after a failed write, if nothing
+ * else has written it since. Policy: soon enough that a brief disk problem
+ * leaves no stale file, and rare enough not to hammer a failing card.
+ */
+export const STATE_WRITE_RETRY_MS = 30_000
+
 /** How often the delivery sensor is re-evaluated while anything is pending. */
 export const DELIVERY_HEALTH_TICK_MS = 5_000
 

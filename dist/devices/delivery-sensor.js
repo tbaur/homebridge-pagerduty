@@ -17,8 +17,6 @@ const base_accessory_1 = require("./base-accessory");
 /** PagerDuty delivery health, as a HomeKit contact sensor. */
 class DeliverySensor extends base_accessory_1.BaseAccessory {
     service;
-    /** The line last logged, so a standing fault is reported once and a new cause is reported when it changes. */
-    lastLine;
     constructor(init) {
         super(init);
         const { Characteristic, Service: HapService } = this.host.hap;
@@ -31,28 +29,9 @@ class DeliverySensor extends base_accessory_1.BaseAccessory {
             return this.stateFor(this.host.isDeliveryFault());
         });
     }
+    /** The controller logs each change, so the log says the same with the sensor turned off. */
     publishState() {
-        const fault = this.host.isDeliveryFault();
-        this.publish(this.service, this.host.hap.Characteristic.ContactSensorState, this.stateFor(fault));
-        const line = fault ? this.openLine() : 'pages are going out again; delivery sensor closed';
-        if (!fault) {
-            if (this.lastLine !== undefined && this.lastLine !== line) {
-                this.host.log.info(line);
-            }
-            this.lastLine = line;
-            return;
-        }
-        if (line === this.lastLine) {
-            return;
-        }
-        this.lastLine = line;
-        this.host.log.warn(line);
-    }
-    /** A lone rejection is one refused page. Anything else means sending has stopped. */
-    openLine() {
-        return this.host.deliveryFaultReport() === 'rejected'
-            ? 'PagerDuty rejected a page; delivery sensor open. Other pages still send'
-            : 'pages are not going out; delivery sensor open';
+        this.publish(this.service, this.host.hap.Characteristic.ContactSensorState, this.stateFor(this.host.isDeliveryFault()));
     }
     /** "Detected" is HomeKit's word for a closed contact, the resting state. */
     stateFor(fault) {

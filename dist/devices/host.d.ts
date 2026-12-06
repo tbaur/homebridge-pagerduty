@@ -16,7 +16,7 @@
  * HomeKit write never waits on PagerDuty.
  */
 import type { API, HAP, PlatformAccessory } from 'homebridge';
-import type { DeliveryFaultReport, PluginLogger, Severity, SignalRef } from '../types';
+import type { PluginLogger, Severity, SignalRef } from '../types';
 /** Everything an accessory needs from the platform that owns it. */
 export interface AccessoryHost {
     readonly api: API;
@@ -36,8 +36,6 @@ export interface AccessoryHost {
     setMaintenance(on: boolean): void;
     /** True when a page is not going out. */
     isDeliveryFault(): boolean;
-    /** Why {@link isDeliveryFault} is true, for the sensor's log line. */
-    deliveryFaultReport(): DeliveryFaultReport;
 }
 /** What an accessory is handed when it is constructed. */
 export interface AccessoryInit {
