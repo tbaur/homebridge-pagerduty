@@ -207,8 +207,12 @@ export class AlertController {
     this.kick()
   }
 
-  /** Stop timers and the sender, close the store, and finish writing state. */
-  async stop(): Promise<void> {
+  /**
+   * Stop timers and the sender, close the store, and finish writing state.
+   * With `yieldState`, another instance now owns the state file, so a write
+   * that was only waiting is dropped rather than written over theirs.
+   */
+  async stop(options: { yieldState?: boolean } = {}): Promise<void> {
     this.stopped = true
     clearTimeout(this.timers.deadline)
     clearInterval(this.timers.poll)
@@ -217,7 +221,7 @@ export class AlertController {
     this.abort.abort()
     await this.sender.stop()
     this.reader?.close()
-    await this.store.close()
+    await this.store.close({ dropPending: options.yieldState === true })
   }
 
   /** Called after any change HomeKit should see. */
@@ -674,9 +678,15 @@ export class AlertController {
       this.retainSweep()
     }
     // A summary-only edit is dirty without counting as a row change, so the
-    // switch stays put and the open alert still gets the new title.
+    // switch stays put and the open alert still gets the new title. Its write
+    // waits a little, so a writer that rewords a summary often costs one
+    // write, not one per poll; a page or resolve it causes still writes at once.
     if (applied.dirty || swept) {
-      this.persist()
+      if (applied.changed.length === 0 && !swept) {
+        this.store.saveSoon(this.requireState())
+      } else {
+        this.persist()
+      }
       this.scheduleDeadline()
       this.kick()
     }

@@ -61,6 +61,9 @@ export declare class StateStore {
     private retryDelayMs;
     /** Set by {@link close}: no write starts after it, so a stopped instance cannot overwrite another's file. */
     private closed;
+    /** The live state a {@link saveSoon} will write, and its timer. */
+    private deferredState;
+    private deferred;
     /**
      * What a dry-run save puts back. Delivery and the key fingerprint are loaded
      * from disk. {@link retainDelivered} can add resolve-sweep records on top,
@@ -91,8 +94,21 @@ export declare class StateStore {
     save(state: PersistedState): Promise<void>;
     /** Resolves once every queued write has finished. */
     flush(): Promise<void>;
-    /** Cancel a pending retry, finish every queued write, and start no more. */
-    close(): Promise<void>;
+    /**
+     * Persist within {@link DEFERRED_SAVE_MS}, for a change that only matters
+     * if nothing else writes first. Takes the live state and snapshots it when
+     * the write starts, so a burst costs one write. Any {@link save} replaces it.
+     */
+    saveSoon(state: PersistedState): void;
+    /**
+     * Write a pending {@link saveSoon}, cancel a pending retry, finish every
+     * queued write, and start no more. With `dropPending`, for an instance that
+     * is giving the file to another one, the pending write is dropped instead.
+     */
+    close(options?: {
+        dropPending?: boolean;
+    }): Promise<void>;
+    private saveDeferred;
     private enqueue;
     private written;
     /** The disk refused a write. Paging carries on from memory, so say so and try again later. */

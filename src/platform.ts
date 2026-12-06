@@ -333,7 +333,7 @@ export class PagerDutyPlatform implements DynamicPlatformPlugin, AccessoryHost {
     this.stopDiagnostics()
     const controller = this.controller
     this.controller = undefined
-    await controller?.stop()
+    await controller?.stop({ yieldState: true })
     await this.schemaWriter?.flush()
     this.schemaWriter = undefined
     this.waitForLock(lock, config)

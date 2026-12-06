@@ -22,7 +22,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync } from 'node:fs'
 import { dirname } from 'node:path'
 
-import { OUTAGE_REWARN_MS, PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, STATE_WRITE_RETRY_MS } from '../settings'
+import { DEFERRED_SAVE_MS, OUTAGE_REWARN_MS, PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, STATE_WRITE_RETRY_MS } from '../settings'
 import type { PluginLogger } from '../types'
 import { isSeverity } from '../types'
 import { writeJsonAtomic } from '../utils/atomic-file'
@@ -77,6 +77,9 @@ export class StateStore {
   private retryDelayMs = STATE_WRITE_RETRY_MS
   /** Set by {@link close}: no write starts after it, so a stopped instance cannot overwrite another's file. */
   private closed = false
+  /** The live state a {@link saveSoon} will write, and its timer. */
+  private deferredState: PersistedState | undefined
+  private deferred: ReturnType<typeof setTimeout> | undefined
   /**
    * What a dry-run save puts back. Delivery and the key fingerprint are loaded
    * from disk. {@link retainDelivered} can add resolve-sweep records on top,
@@ -148,6 +151,9 @@ export class StateStore {
    * it keeps failing, and any later change writes the whole state again.
    */
   save(state: PersistedState): Promise<void> {
+    clearTimeout(this.deferred)
+    this.deferred = undefined
+    this.deferredState = undefined
     const snapshot: PersistedState = this.options.persistDelivery
       ? structuredClone(state)
       : { ...structuredClone(state), ...structuredClone(this.diskBook) }
@@ -159,12 +165,42 @@ export class StateStore {
     return this.chain
   }
 
-  /** Cancel a pending retry, finish every queued write, and start no more. */
-  close(): Promise<void> {
+  /**
+   * Persist within {@link DEFERRED_SAVE_MS}, for a change that only matters
+   * if nothing else writes first. Takes the live state and snapshots it when
+   * the write starts, so a burst costs one write. Any {@link save} replaces it.
+   */
+  saveSoon(state: PersistedState): void {
+    this.deferredState = state
+    if (this.deferred === undefined && !this.closed) {
+      this.deferred = setTimeout(() => {
+        void this.saveDeferred()
+      }, DEFERRED_SAVE_MS)
+      this.deferred.unref()
+    }
+  }
+
+  /**
+   * Write a pending {@link saveSoon}, cancel a pending retry, finish every
+   * queued write, and start no more. With `dropPending`, for an instance that
+   * is giving the file to another one, the pending write is dropped instead.
+   */
+  close(options: { dropPending?: boolean } = {}): Promise<void> {
+    if (this.deferredState !== undefined && options.dropPending !== true) {
+      void this.saveDeferred()
+    }
+    clearTimeout(this.deferred)
+    this.deferred = undefined
+    this.deferredState = undefined
     this.closed = true
     clearTimeout(this.retry)
     this.retry = undefined
     return this.chain
+  }
+
+  private saveDeferred(): Promise<void> {
+    const state = this.deferredState
+    return state === undefined ? this.chain : this.save(state)
   }
 
   private enqueue(snapshot: PersistedState): Promise<void> {
