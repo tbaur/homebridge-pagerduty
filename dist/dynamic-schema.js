@@ -54,13 +54,18 @@ function buildDynamicSchema(input) {
     const schema = structuredClone(input.baseSchema);
     delete schema.dynamicSchemaVersion;
     const plugins = collectPlugins(input.catalog, input.signalPlugins, input.held);
-    const properties = schema.schema.properties;
+    const inner = schema.schema;
+    if (!isJsonObject(inner) || !isJsonObject(inner.properties)) {
+        throw new Error('config.schema.json has no schema.properties');
+    }
+    const properties = inner.properties;
     properties.signals = {
         title: exports.PLUGIN_SIGNALS_TITLE,
         type: 'object',
         properties: Object.fromEntries(plugins.map((entry) => [(0, schema_1.pluginConfigKey)(entry.plugin), pluginSchema(entry)])),
     };
-    const fieldset = schema.layout.find((item) => item.title === exports.PLUGIN_SIGNALS_TITLE);
+    const layout = Array.isArray(schema.layout) ? schema.layout : [];
+    const fieldset = layout.find((item) => isJsonObject(item) && item.title === exports.PLUGIN_SIGNALS_TITLE);
     if (fieldset !== undefined) {
         fieldset.items = plugins.map(pluginLayout);
     }
@@ -289,7 +294,14 @@ class DynamicSchemaWriter {
 }
 exports.DynamicSchemaWriter = DynamicSchemaWriter;
 function readBaseSchema() {
-    return JSON.parse((0, node_fs_1.readFileSync)((0, node_path_1.join)(__dirname, '..', 'config.schema.json'), 'utf8'));
+    const parsed = JSON.parse((0, node_fs_1.readFileSync)((0, node_path_1.join)(__dirname, '..', 'config.schema.json'), 'utf8'));
+    if (!isJsonObject(parsed)) {
+        throw new Error('config.schema.json is not a JSON object');
+    }
+    return parsed;
+}
+function isJsonObject(value) {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 function writeSchemaFile(path, value) {
     return (0, atomic_file_1.writeJsonAtomic)(path, value, settings_1.PRIVATE_FILE_MODE);

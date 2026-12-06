@@ -108,13 +108,18 @@ export function buildDynamicSchema(input: DynamicSchemaInput): JsonObject {
   const schema = structuredClone(input.baseSchema)
   delete schema.dynamicSchemaVersion
   const plugins = collectPlugins(input.catalog, input.signalPlugins, input.held)
-  const properties = (schema.schema as { properties: JsonObject }).properties
+  const inner = schema.schema
+  if (!isJsonObject(inner) || !isJsonObject(inner.properties)) {
+    throw new Error('config.schema.json has no schema.properties')
+  }
+  const properties = inner.properties
   properties.signals = {
     title: PLUGIN_SIGNALS_TITLE,
     type: 'object',
     properties: Object.fromEntries(plugins.map((entry) => [pluginConfigKey(entry.plugin), pluginSchema(entry)])),
   }
-  const fieldset = (schema.layout as JsonObject[]).find((item) => item.title === PLUGIN_SIGNALS_TITLE)
+  const layout: unknown[] = Array.isArray(schema.layout) ? schema.layout : []
+  const fieldset = layout.find((item): item is JsonObject => isJsonObject(item) && item.title === PLUGIN_SIGNALS_TITLE)
   if (fieldset !== undefined) {
     fieldset.items = plugins.map(pluginLayout)
   }
@@ -376,7 +381,15 @@ export class DynamicSchemaWriter {
 }
 
 function readBaseSchema(): JsonObject {
-  return JSON.parse(readFileSync(join(__dirname, '..', 'config.schema.json'), 'utf8')) as JsonObject
+  const parsed: unknown = JSON.parse(readFileSync(join(__dirname, '..', 'config.schema.json'), 'utf8'))
+  if (!isJsonObject(parsed)) {
+    throw new Error('config.schema.json is not a JSON object')
+  }
+  return parsed
+}
+
+function isJsonObject(value: unknown): value is JsonObject {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function writeSchemaFile(path: string, value: unknown): Promise<void> {
