@@ -15,7 +15,7 @@
 import { type JsonPost } from './delivery/http';
 import { type PollResult } from './signals/reader';
 import { StateStore } from './state/store';
-import type { CatalogEntry, DeliveryFaultReport, DeliveryGauges, PluginLogger, ResolvedConfig, Severity, SignalRef } from './types';
+import type { CatalogEntry, DeliveryGauges, PluginLogger, ResolvedConfig, Severity, SignalRef } from './types';
 import type { InterruptibleSleep } from './utils/timing';
 /** The reader surface the controller uses. A stand-in in tests. */
 export interface SignalReaderLike {
@@ -72,6 +72,7 @@ export declare class AlertController {
     /** Plugin, signal, and severity. A new summary does not refresh the settings screen. */
     private catalogStamp;
     private lastStoreWarnAt;
+    private lastIncompleteWarnAt;
     private pendingRowSweep;
     private started;
     private stopped;
@@ -98,8 +99,6 @@ export declare class AlertController {
     /** A signal switch write. Pages or resolves with the signal's settings. */
     setSignalSwitch(ref: SignalRef, on: boolean): void;
     isDeliveryFault(): boolean;
-    /** `rejected` when the only problem is a refused event. */
-    deliveryFaultReport(): DeliveryFaultReport;
     /** Live counts for diagnostics. */
     gauges(): DeliveryGauges;
     private kick;
@@ -126,6 +125,12 @@ export declare class AlertController {
     private handleDeadlines;
     private scheduleDeadline;
     private updateFault;
+    /**
+     * One line per change, logged here rather than by the sensor, so it appears
+     * when the sensor is turned off too. A lone rejection says that other pages
+     * still send.
+     */
+    private logFault;
     private notify;
     /**
      * The store is polled even when no plugin is allowed, because the settings

@@ -50,6 +50,9 @@ export function formatDiagnosticLine(report: DiagnosticsSnapshot): string {
   if (delivery.storeOk !== null) {
     parts.push(`store ${delivery.storeOk ? 'ok' : 'unreadable'}`)
   }
+  if (!delivery.stateWritable) {
+    parts.push('state unwritable')
+  }
   parts.push(`api p50 ${api.p50Ms}ms p95 ${api.p95Ms}ms (req ${api.requests}, err ${api.errors})`)
   return parts.join(' | ')
 }

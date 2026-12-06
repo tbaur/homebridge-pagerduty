@@ -368,12 +368,53 @@ describe('outages', () => {
 
     jest.advanceTimersByTime(2 * MINUTE)
     expect(h.controller.isDeliveryFault()).toBe(true)
+    expect(h.log.lines('warn')).toContain('pages are not going out; delivery sensor open')
 
     h.sleeps.releaseNext()
     await flush()
     expect(h.api.actions).toEqual(['trigger homebridge/leak critical', 'trigger homebridge/leak critical'])
     expect(h.controller.isDeliveryFault()).toBe(false)
     expect(h.log.lines('info')).toContain('PagerDuty recovered after 2 min')
+    expect(h.log.lines('info')).toContain('pages are going out again; delivery sensor closed')
+  })
+
+  it('logs when pages stop going out even with the delivery sensor turned off', async () => {
+    const config = resolvedConfig()
+    const api = new FakeEventsApi().queue(status(503))
+    const h = start({ ...config, options: { ...config.options, deliveryFaultSensor: false } }, { api })
+    h.controller.setLevel('leak', 'critical', true)
+    await flush()
+
+    jest.advanceTimersByTime(2 * MINUTE)
+    h.sleeps.releaseNext()
+    await flush()
+
+    expect(h.log.lines('warn')).toContain('pages are not going out')
+    expect(h.log.lines('info')).toContain('pages are going out again')
+  })
+
+  it('restarts a sender that stopped unexpectedly, from the health check', async () => {
+    const log = fakeLogger()
+    const info = log.info
+    let thrown = false
+    log.info = (message: string): void => {
+      if (!thrown && message.endsWith('trigger sent (critical)')) {
+        thrown = true
+        throw new Error('logger failed')
+      }
+      info(message)
+    }
+    const h = start(resolvedConfig({ alerts: [alert(), alert({ id: 'smoke' })] }), { log })
+    h.controller.setLevel('leak', 'critical', true)
+    h.controller.setLevel('smoke', 'critical', true)
+    await flush()
+    expect(h.api.actions).toEqual(['trigger homebridge/leak critical'])
+    expect(log.lines('error')[0]).toMatch(/^sender stopped unexpectedly \(logger failed\); it starts again on its own/)
+
+    jest.advanceTimersByTime(5_000)
+    await flush()
+
+    expect(h.api.actions).toEqual(['trigger homebridge/leak critical', 'trigger homebridge/smoke critical'])
   })
 
   it('sends nothing for an alert that opened and closed while unreachable, and says so', async () => {
@@ -424,6 +465,7 @@ describe('rejections', () => {
     expect(h.log.lines('warn')).toContain(
       'Zone One Leak: PagerDuty rejected the trigger: HTTP 400: Event object is invalid. Not retried until the alert changes',
     )
+    expect(h.log.lines('warn')).toContain('PagerDuty rejected a page; delivery sensor open. Other pages still send')
 
     jest.advanceTimersByTime(10 * MINUTE)
     await flush()
@@ -765,6 +807,18 @@ describe('the signal store', () => {
     expect(h.log.lines('warn')).toContain('signal store holds more rows than are read; rows that have gone are not cleared until it shrinks')
   })
 
+  it('warns about an over-full store at most hourly', async () => {
+    const h = start(resolvedConfig({ alerts: [], signalPlugins: PLUGINS }), {
+      createReader: scriptedReader([rows([row()], { complete: false }), rows([row({ updatedAt: 2 })], { complete: false })]),
+    })
+    jest.advanceTimersByTime(2_000)
+    await flush()
+
+    const line = 'signal store holds more rows than are read; rows that have gone are not cleared until it shrinks'
+    expect(h.log.lines('warn').filter((entry) => entry === line)).toHaveLength(1)
+    expect(h.log.lines('debug')).toContain(line)
+  })
+
   it('keeps the last rows while the store is unreadable, opens the sensor after five minutes, and recovers', async () => {
     const unavailable: PollResult = { kind: 'unavailable', reason: 'file is not a database' }
     const script: PollResult[] = [rows([row()]), ...Array.from({ length: 151 }, () => unavailable), { kind: 'unchanged' }]
@@ -777,11 +831,15 @@ describe('the signal store', () => {
 
     jest.advanceTimersByTime(5 * MINUTE)
     expect(h.controller.isDeliveryFault()).toBe(true)
-    expect(h.log.lines('warn')).toHaveLength(1)
+    expect(h.log.lines('warn')).toEqual([
+      'signal store unavailable (file is not a database); keeping the last rows read',
+      'pages are not going out; delivery sensor open',
+    ])
 
     jest.advanceTimersByTime(2_000)
     expect(h.controller.isDeliveryFault()).toBe(false)
     expect(h.log.lines('info')).toContain('signal store readable again')
+    expect(h.log.lines('info')).toContain('pages are going out again; delivery sensor closed')
     expect(h.api.actions).toEqual(['trigger homebridge/homebridge-example/door warning'])
   })
 
@@ -808,7 +866,7 @@ describe('the signal store', () => {
     expect(h.log.lines('warn')).toEqual([])
 
     jest.advanceTimersByTime(4_000)
-    expect(h.log.lines('warn')).toEqual(['signal store unavailable (busy); keeping the last rows read'])
+    expect(h.log.lines('warn')).toEqual(['signal store unavailable (busy); keeping the last rows read', 'pages are not going out; delivery sensor open'])
     expect(h.controller.isDeliveryFault()).toBe(true)
   })
 

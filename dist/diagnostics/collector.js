@@ -55,7 +55,7 @@ class DiagnosticsCollector {
         const rank = Math.ceil((Math.min(100, Math.max(0, p)) / 100) * sorted.length);
         return sorted[Math.min(sorted.length - 1, Math.max(0, rank - 1))] ?? 0;
     }
-    /** Degraded while pages are not going out, PagerDuty is unreachable, or the store is unreadable. */
+    /** Degraded while pages are not going out, PagerDuty is unreachable, the store is unreadable, or state cannot be saved. */
     rollup(gauges) {
         const reasons = [];
         if (gauges.deliveryFault) {
@@ -69,6 +69,9 @@ class DiagnosticsCollector {
         }
         if (gauges.storeOk === false) {
             reasons.push('signalStoreUnreadable');
+        }
+        if (!gauges.stateWritable) {
+            reasons.push('stateUnwritable');
         }
         return { health: reasons.length > 0 ? 'degraded' : 'healthy', reasons };
     }

@@ -111,6 +111,12 @@ export declare const MAX_RETRY_AFTER_MS = 900000;
  * day must not write a warning per retry.
  */
 export declare const OUTAGE_REWARN_MS: number;
+/**
+ * Wait before writing the state file again after a failed write, if nothing
+ * else has written it since. Policy: soon enough that a brief disk problem
+ * leaves no stale file, and rare enough not to hammer a failing card.
+ */
+export declare const STATE_WRITE_RETRY_MS = 30000;
 /** How often the delivery sensor is re-evaluated while anything is pending. */
 export declare const DELIVERY_HEALTH_TICK_MS = 5000;
 /**

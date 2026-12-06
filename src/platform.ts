@@ -58,7 +58,6 @@ import { signalRefKey } from './signals/schema'
 import { InstanceLock, type LockHolder, type LockResult } from './state/instance-lock'
 import type {
   AccessoryContext,
-  DeliveryFaultReport,
   DeliveryGauges,
   DiagnosticsSnapshot,
   ResolvedAccessory,
@@ -499,15 +498,12 @@ export class PagerDutyPlatform implements DynamicPlatformPlugin, AccessoryHost {
     return this.controller?.isDeliveryFault() ?? false
   }
 
-  deliveryFaultReport(): DeliveryFaultReport {
-    return this.controller?.deliveryFaultReport() ?? 'none'
-  }
-
   // --- Diagnostics -----------------------------------------------------------------
 
   private gauges(): DeliveryGauges {
     return this.controller?.gauges() ?? {
       openAlerts: 0, pending: 0, heldByMaintenance: 0, damped: 0, rejected: 0, deliveryFault: false, storeOk: null, outage: false,
+      stateWritable: true,
     }
   }
 

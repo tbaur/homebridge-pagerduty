@@ -12,8 +12,8 @@
  * and knows which ones are free to change. See docs/EVENTS-API.md.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.DEFAULT_MAINTENANCE_NAME = exports.MAX_NAME_LENGTH = exports.MAX_SUMMARY_LENGTH = exports.MAX_LEVELS = exports.MAX_ALERTS = exports.DYNAMIC_SCHEMA_FILE_NAME = exports.DYNAMIC_SCHEMA_VERSION = exports.SEVERITY_FROM_PLUGIN = exports.MAX_SIGNAL_SWITCHES = exports.CONTROL_CHARACTERS = exports.MAX_CATALOG_SCAN_ROWS = exports.MAX_CATALOG_ROWS = exports.MAX_SIGNALS_PER_PLUGIN = exports.MAX_SIGNAL_PLUGINS = exports.SIGNAL_TIME_SKEW_MS = exports.MAX_SIGNAL_TIME_AGE_MS = exports.MAX_SIGNAL_ROWS = exports.READER_BUSY_TIMEOUT_MS = exports.SIGNAL_STORE_FAULT_AFTER_MS = exports.SIGNAL_POLL_MS = exports.FLAP_WINDOW_MS = exports.FLAP_MAX_TRIGGERS = exports.DELIVERY_HEALTH_TICK_MS = exports.OUTAGE_REWARN_MS = exports.MAX_RETRY_AFTER_MS = exports.BACKOFF_MAX_MS = exports.BACKOFF_BASE_MS = exports.RATE_LIMIT_BACKOFF_BASE_MS = exports.DELIVERY_FAULT_AFTER_MS = exports.MAX_RESPONSE_BYTES = exports.REQUEST_TIMEOUT_MS = exports.CONNECT_TIMEOUT_MS = exports.PRIVATE_DIR_MODE = exports.PRIVATE_FILE_MODE = exports.LOCK_STALE_MS = exports.LOCK_REFRESH_MS = exports.LOCK_CHECK_MS = exports.LOCK_FILE_NAME = exports.SIGNAL_STORE_FILE_NAME = exports.SIGNAL_INTERFACE_ID = exports.STATE_FILE_NAME = exports.DATA_DIR_NAME = exports.EVENTS_URLS = exports.EVENT_GROUP = exports.EVENT_CLIENT = exports.MANUFACTURER = exports.UNKNOWN_PLUGIN_VERSION = exports.UUID_PREFIX = exports.PLATFORM_NAME = exports.PLUGIN_NAME = void 0;
-exports.MAX_DIAGNOSTICS_INTERVAL_SEC = exports.MIN_DIAGNOSTICS_INTERVAL_SEC = exports.DEFAULT_DIAGNOSTICS_INTERVAL_SEC = exports.DEFAULT_SOURCE = exports.MAX_MAINTENANCE_MAX_MINUTES = exports.MIN_MAINTENANCE_MAX_MINUTES = exports.DEFAULT_MAINTENANCE_MAX_MINUTES = exports.MAX_RESOLVE_AFTER_MINUTES = exports.MAX_LOG_FIELD_LENGTH = exports.DEFAULT_DELIVERY_SENSOR_NAME = void 0;
+exports.MAX_NAME_LENGTH = exports.MAX_SUMMARY_LENGTH = exports.MAX_LEVELS = exports.MAX_ALERTS = exports.DYNAMIC_SCHEMA_FILE_NAME = exports.DYNAMIC_SCHEMA_VERSION = exports.SEVERITY_FROM_PLUGIN = exports.MAX_SIGNAL_SWITCHES = exports.CONTROL_CHARACTERS = exports.MAX_CATALOG_SCAN_ROWS = exports.MAX_CATALOG_ROWS = exports.MAX_SIGNALS_PER_PLUGIN = exports.MAX_SIGNAL_PLUGINS = exports.SIGNAL_TIME_SKEW_MS = exports.MAX_SIGNAL_TIME_AGE_MS = exports.MAX_SIGNAL_ROWS = exports.READER_BUSY_TIMEOUT_MS = exports.SIGNAL_STORE_FAULT_AFTER_MS = exports.SIGNAL_POLL_MS = exports.FLAP_WINDOW_MS = exports.FLAP_MAX_TRIGGERS = exports.DELIVERY_HEALTH_TICK_MS = exports.STATE_WRITE_RETRY_MS = exports.OUTAGE_REWARN_MS = exports.MAX_RETRY_AFTER_MS = exports.BACKOFF_MAX_MS = exports.BACKOFF_BASE_MS = exports.RATE_LIMIT_BACKOFF_BASE_MS = exports.DELIVERY_FAULT_AFTER_MS = exports.MAX_RESPONSE_BYTES = exports.REQUEST_TIMEOUT_MS = exports.CONNECT_TIMEOUT_MS = exports.PRIVATE_DIR_MODE = exports.PRIVATE_FILE_MODE = exports.LOCK_STALE_MS = exports.LOCK_REFRESH_MS = exports.LOCK_CHECK_MS = exports.LOCK_FILE_NAME = exports.SIGNAL_STORE_FILE_NAME = exports.SIGNAL_INTERFACE_ID = exports.STATE_FILE_NAME = exports.DATA_DIR_NAME = exports.EVENTS_URLS = exports.EVENT_GROUP = exports.EVENT_CLIENT = exports.MANUFACTURER = exports.UNKNOWN_PLUGIN_VERSION = exports.UUID_PREFIX = exports.PLATFORM_NAME = exports.PLUGIN_NAME = void 0;
+exports.MAX_DIAGNOSTICS_INTERVAL_SEC = exports.MIN_DIAGNOSTICS_INTERVAL_SEC = exports.DEFAULT_DIAGNOSTICS_INTERVAL_SEC = exports.DEFAULT_SOURCE = exports.MAX_MAINTENANCE_MAX_MINUTES = exports.MIN_MAINTENANCE_MAX_MINUTES = exports.DEFAULT_MAINTENANCE_MAX_MINUTES = exports.MAX_RESOLVE_AFTER_MINUTES = exports.MAX_LOG_FIELD_LENGTH = exports.DEFAULT_DELIVERY_SENSOR_NAME = exports.DEFAULT_MAINTENANCE_NAME = void 0;
 exports.readPluginVersion = readPluginVersion;
 /** npm package name. Must match `package.json` `name` for Homebridge to load us. */
 exports.PLUGIN_NAME = 'homebridge-pagerduty';
@@ -118,6 +118,12 @@ exports.MAX_RETRY_AFTER_MS = 900_000;
  * day must not write a warning per retry.
  */
 exports.OUTAGE_REWARN_MS = 60 * 60 * 1_000;
+/**
+ * Wait before writing the state file again after a failed write, if nothing
+ * else has written it since. Policy: soon enough that a brief disk problem
+ * leaves no stale file, and rare enough not to hammer a failing card.
+ */
+exports.STATE_WRITE_RETRY_MS = 30_000;
 /** How often the delivery sensor is re-evaluated while anything is pending. */
 exports.DELIVERY_HEALTH_TICK_MS = 5_000;
 /**

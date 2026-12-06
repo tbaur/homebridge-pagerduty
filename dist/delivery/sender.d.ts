@@ -58,6 +58,7 @@ export declare class Sender {
     private failures;
     private outageSince;
     private lastOutageWarnAt;
+    private lastCrashLogAt;
     private readonly attemptedDuringOutage;
     private loop;
     constructor(deps: SenderDeps);

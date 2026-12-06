@@ -155,7 +155,7 @@ describe('SignalSwitch', () => {
 })
 
 describe('DeliverySensor', () => {
-  it('is closed while pages go out and opens on a fault, logging each change once', () => {
+  it('is closed while pages go out and opens on a fault, leaving the log to the controller', () => {
     const host = fakeHost()
     const init = accessoryInit(host, { displayName: 'PagerDuty Delivery', model: 'Delivery Sensor' })
     const subject = new DeliverySensor(init)
@@ -163,35 +163,16 @@ describe('DeliverySensor', () => {
 
     subject.refresh()
     expect(state.read()).toBe(0)
-    expect(host.log.calls).toEqual([])
 
     host.fault = true
-    subject.refresh()
     subject.refresh()
     expect(state.value).toBe(1)
     expect(state.read()).toBe(1)
 
     host.fault = false
     subject.refresh()
-    expect(host.log.calls).toEqual([
-      'warn pages are not going out; delivery sensor open',
-      'info pages are going out again; delivery sensor closed',
-    ])
-  })
-
-  it('says that other pages still send when the only fault is a rejection', () => {
-    const host = fakeHost()
-    host.faultReport = 'rejected'
-    const init = accessoryInit(host, { displayName: 'PagerDuty Delivery', model: 'Delivery Sensor' })
-    const subject = new DeliverySensor(init)
-
-    host.fault = true
-    subject.refresh()
-    subject.refresh()
-
-    expect(host.log.calls).toEqual([
-      'warn PagerDuty rejected a page; delivery sensor open. Other pages still send',
-    ])
+    expect(state.value).toBe(0)
+    expect(host.log.calls).toEqual([])
   })
 
   it('answers No Response when unavailable', () => {

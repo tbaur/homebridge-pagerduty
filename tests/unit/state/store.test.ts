@@ -185,14 +185,139 @@ describe('StateStore', () => {
     expect(order).toEqual([1, 2])
   })
 
-  it('logs a failed write and keeps going', async () => {
+  it('logs a failed write, says it is unwritable, and keeps going', async () => {
     const log = fakeLogger()
     const store = new StateStore({ path, log, persistDelivery: true, write: () => Promise.reject(new Error('disk full')) })
 
     await store.save(emptyState())
 
-    expect(log.lines('error')).toEqual(['state file could not be written: disk full'])
+    expect(log.lines('error')).toEqual([
+      'state file could not be written (disk full); paging continues, but check that the Homebridge storage directory is writable and not full',
+    ])
+    expect(store.writable).toBe(false)
     expect(readdirSync(dir)).toEqual([])
+    await store.close()
+  })
+
+  it('logs a failing state file at most hourly, retries on its own, and says when it is written again', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate', 'clearImmediate'] })
+    try {
+      const log = fakeLogger()
+      let failing = true
+      const written: unknown[] = []
+      const store = new StateStore({
+        path,
+        log,
+        persistDelivery: true,
+        write: (_path, value) => (failing ? Promise.reject(new Error('read-only file system')) : Promise.resolve(void written.push(value))),
+      })
+
+      await store.save(emptyState())
+      await store.save(emptyState())
+      expect(log.lines('error')).toHaveLength(1)
+
+      // Two failures so far, so the retry waits twice the first delay.
+      failing = false
+      jest.advanceTimersByTime(30_000)
+      await store.flush()
+      expect(written).toHaveLength(0)
+      jest.advanceTimersByTime(30_000)
+      await store.flush()
+
+      expect(written).toHaveLength(1)
+      expect(store.writable).toBe(true)
+      expect(log.lines('info')).toEqual(['state file written again'])
+      await store.close()
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
+  describe('after a failed write', () => {
+    beforeEach(() => {
+      jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate', 'clearImmediate'] })
+    })
+
+    afterEach(() => {
+      jest.useRealTimers()
+    })
+
+    it('backs off its retries, doubling the wait', async () => {
+      let attempts = 0
+      const store = new StateStore({ path, log: fakeLogger(), persistDelivery: true, write: () => {
+        attempts += 1
+        return Promise.reject(new Error('read-only file system'))
+      } })
+
+      await store.save(emptyState())
+      jest.advanceTimersByTime(30_000)
+      await store.flush()
+      jest.advanceTimersByTime(30_000)
+      await store.flush()
+      expect(attempts).toBe(2)
+
+      jest.advanceTimersByTime(30_000)
+      await store.flush()
+      expect(attempts).toBe(3)
+      await store.close()
+    })
+
+    it('does not retry once a newer write has succeeded', async () => {
+      const outcomes = [false, true]
+      let attempts = 0
+      let release = (): void => {}
+      const store = new StateStore({ path, log: fakeLogger(), persistDelivery: true, write: () => {
+        attempts += 1
+        const ok = outcomes.shift() ?? true
+        return new Promise<void>((resolve, reject) => {
+          release = () => (ok ? resolve() : reject(new Error('busy')))
+        })
+      } })
+
+      void store.save(emptyState())
+      await Promise.resolve()
+      void store.save(emptyState())
+      release()
+      await new Promise((resolve) => setImmediate(resolve))
+      release()
+      await store.flush()
+      jest.advanceTimersByTime(5 * 60_000)
+      await store.flush()
+
+      expect(attempts).toBe(2)
+      expect(store.writable).toBe(true)
+      await store.close()
+    })
+
+    it('never writes again once closed, even when the last write fails during close', async () => {
+      let attempts = 0
+      let release = (): void => {}
+      const store = new StateStore({ path, log: fakeLogger(), persistDelivery: true, write: () => {
+        attempts += 1
+        return new Promise<void>((_resolve, reject) => {
+          release = () => reject(new Error('busy'))
+        })
+      } })
+
+      void store.save(emptyState())
+      await Promise.resolve()
+      const closing = store.close()
+      release()
+      await closing
+      void store.save(emptyState())
+      jest.advanceTimersByTime(5 * 60_000)
+      await store.flush()
+
+      expect(attempts).toBe(1)
+    })
+  })
+
+  it('names a state file written by a newer version when it moves it aside', () => {
+    writeFileSync(path, JSON.stringify({ ...populated(), version: 7 }))
+    const log = fakeLogger()
+
+    expect(new StateStore({ path, log, persistDelivery: true }).load().outcome).toBe('corrupt')
+    expect(log.lines('warn')[0]).toMatch(/^state file was written by a newer version of this plugin \(state version 7\); moved aside and starting empty: /)
   })
 })
 

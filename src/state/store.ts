@@ -22,7 +22,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync } from 'node:fs'
 import { dirname } from 'node:path'
 
-import { PRIVATE_DIR_MODE, PRIVATE_FILE_MODE } from '../settings'
+import { OUTAGE_REWARN_MS, PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, STATE_WRITE_RETRY_MS } from '../settings'
 import type { PluginLogger } from '../types'
 import { isSeverity } from '../types'
 import { writeJsonAtomic } from '../utils/atomic-file'
@@ -67,6 +67,16 @@ export class StateStore {
    * after the one in progress, not one each.
    */
   private queued: PersistedState | undefined
+  /** The newest snapshot handed to a write, so a retry writes the latest state. */
+  private latest: PersistedState | undefined
+  /** Why the last write failed, until one succeeds. */
+  private writeError: string | undefined
+  private lastErrorLogAt = Number.NEGATIVE_INFINITY
+  private retry: ReturnType<typeof setTimeout> | undefined
+  /** The wait before the next retry. Doubles while writes keep failing, up to an hour. */
+  private retryDelayMs = STATE_WRITE_RETRY_MS
+  /** Set by {@link close}: no write starts after it, so a stopped instance cannot overwrite another's file. */
+  private closed = false
   /**
    * What a dry-run save puts back. Delivery and the key fingerprint are loaded
    * from disk. {@link retainDelivered} can add resolve-sweep records on top,
@@ -102,7 +112,7 @@ export class StateStore {
     }
     const state = parseState(raw)
     if (state === undefined) {
-      this.moveAside()
+      this.moveAside(newerStateVersion(raw))
       return { state: emptyState(), outcome: 'corrupt' }
     }
     this.diskBook = {
@@ -124,17 +134,46 @@ export class StateStore {
     this.diskBook.delivered = { ...this.diskBook.delivered, ...structuredClone(delivered) }
   }
 
+  /** False from a failed write until a write succeeds. */
+  get writable(): boolean {
+    return this.writeError === undefined
+  }
+
   /**
    * Persist a snapshot. Writes are serialized, so the file always ends up
    * holding the most recent one. Saves that arrive while a write is in progress
    * are merged: only the newest of them is written next, because each one
-   * holds the whole state. Never rejects: a failed write is logged, and the
-   * next change writes the whole state again.
+   * holds the whole state. Never rejects: a failed write is logged at most
+   * hourly and tried again after {@link STATE_WRITE_RETRY_MS}, doubling while
+   * it keeps failing, and any later change writes the whole state again.
    */
   save(state: PersistedState): Promise<void> {
     const snapshot: PersistedState = this.options.persistDelivery
       ? structuredClone(state)
       : { ...structuredClone(state), ...structuredClone(this.diskBook) }
+    return this.enqueue(snapshot)
+  }
+
+  /** Resolves once every queued write has finished. */
+  flush(): Promise<void> {
+    return this.chain
+  }
+
+  /** Cancel a pending retry, finish every queued write, and start no more. */
+  close(): Promise<void> {
+    this.closed = true
+    clearTimeout(this.retry)
+    this.retry = undefined
+    return this.chain
+  }
+
+  private enqueue(snapshot: PersistedState): Promise<void> {
+    if (this.closed) {
+      return this.chain
+    }
+    this.latest = snapshot
+    clearTimeout(this.retry)
+    this.retry = undefined
     if (this.queued !== undefined) {
       this.queued = snapshot
       return this.chain
@@ -146,25 +185,64 @@ export class StateStore {
         this.queued = undefined
         return this.write(this.options.path, next, PRIVATE_FILE_MODE)
       })
-      .catch((error: unknown) => {
-        this.options.log.error(`state file could not be written: ${describeError(error)}`)
-      })
+      .then(() => this.written(), (error: unknown) => this.failed(error))
     return this.chain
   }
 
-  /** Resolves once every queued write has finished. */
-  flush(): Promise<void> {
-    return this.chain
+  private written(): void {
+    clearTimeout(this.retry)
+    this.retry = undefined
+    this.retryDelayMs = STATE_WRITE_RETRY_MS
+    if (this.writeError !== undefined) {
+      this.writeError = undefined
+      this.options.log.info('state file written again')
+    }
   }
 
-  private moveAside(): void {
+  /** The disk refused a write. Paging carries on from memory, so say so and try again later. */
+  private failed(error: unknown): void {
+    const detail = describeError(error)
+    const now = this.now()
+    if (this.writeError === undefined || now - this.lastErrorLogAt >= OUTAGE_REWARN_MS) {
+      this.lastErrorLogAt = now
+      this.options.log.error(`state file could not be written (${detail}); paging continues, `
+        + 'but check that the Homebridge storage directory is writable and not full')
+    }
+    this.writeError = detail
+    if (!this.closed && this.retry === undefined && this.latest !== undefined) {
+      const latest = this.latest
+      const delayMs = this.retryDelayMs
+      this.retryDelayMs = Math.min(delayMs * 2, OUTAGE_REWARN_MS)
+      this.retry = setTimeout(() => {
+        this.retry = undefined
+        void this.enqueue(latest)
+      }, delayMs)
+      this.retry.unref()
+    }
+  }
+
+  private moveAside(newerVersion: number | undefined): void {
     const aside = `${this.options.path}.corrupt-${this.now()}`
+    const what = newerVersion === undefined
+      ? 'state file was unreadable'
+      : `state file was written by a newer version of this plugin (state version ${newerVersion})`
     try {
       renameSync(this.options.path, aside)
-      this.options.log.warn(`state file was unreadable; moved aside and starting empty: ${aside}`)
+      this.options.log.warn(`${what}; moved aside and starting empty: ${aside}`)
     } catch (error) {
-      this.options.log.warn(`state file was unreadable and could not be moved aside (${describeError(error)}); starting empty`)
+      this.options.log.warn(`${what} and could not be moved aside (${describeError(error)}); starting empty`)
     }
+  }
+}
+
+/** The state version a file says it has, when that is newer than this version reads. */
+function newerStateVersion(raw: string): number | undefined {
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    const version = isRecord(parsed) ? parsed.version : undefined
+    return typeof version === 'number' && Number.isInteger(version) && version > STATE_VERSION ? version : undefined
+  } catch {
+    return undefined
   }
 }
 

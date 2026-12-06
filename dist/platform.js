@@ -419,13 +419,11 @@ class PagerDutyPlatform {
     isDeliveryFault() {
         return this.controller?.isDeliveryFault() ?? false;
     }
-    deliveryFaultReport() {
-        return this.controller?.deliveryFaultReport() ?? 'none';
-    }
     // --- Diagnostics -----------------------------------------------------------------
     gauges() {
         return this.controller?.gauges() ?? {
             openAlerts: 0, pending: 0, heldByMaintenance: 0, damped: 0, rejected: 0, deliveryFault: false, storeOk: null, outage: false,
+            stateWritable: true,
         };
     }
     startDiagnostics() {
