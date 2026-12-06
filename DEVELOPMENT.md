@@ -97,6 +97,21 @@ Watch the service in PagerDuty while it runs. A clean exit only proves PagerDuty
 
 Signal reader tests use real SQLite files in a temporary directory, including a writer in a child process.
 
+## Dependency overrides
+
+The plugin has no runtime dependencies, so every entry in `overrides` in `package.json` is a development package that never ships. Each one was added to keep a transitive package off versions with an advisory, at a time when its dependents still allowed them. To remove one, delete it, run `npm install`, and keep the change only if `npm audit` and `osv-scanner scan source -r ./` stay clean.
+
+| Override | Why |
+| --- | --- |
+| `js-yaml` ^4.3.2 | Jest's coverage chain (`@istanbuljs/load-nyc-config`) asks for js-yaml 3. 4.3.2 is the first 4.x fixed for GHSA-5p4m-2wfm-xmqj and GHSA-2883-xcg3-v3hh |
+| `brace-expansion` ^5.0.12 | 5.0.12 is the first release fixed for GHSA-q2hr-2g5m-vwhr (CVE-2026-102277) and the earlier denial-of-service advisories in 4.x and 5.x |
+| `deepmerge` 4.1.2 | `jest-config` asks for ^4.3.1, and GHSA-gcqx-w48m-w2h4 (CVE-2026-93753) covers 4.2.0 through 4.3.1 with no fixed release, so this holds the last version before that range. GitHub has since withdrawn the advisory |
+| `handlebars` ^4.7.10 | ts-jest allowed 4.7.9, which is affected by CVE-2026-106444, CVE-2026-106445 and CVE-2026-106446 |
+| `glob` ^14.0.6 | Jest asks for glob 13 and its coverage chain for glob 10. 14.0.6 is the first release fixed for GHSA-qxr8-q827-836c and GHSA-c6wh-w8c3-cv3g |
+| `minimatch` ^11.0.8 | ESLint, typescript-eslint and Jest's coverage chain ask for 10.x and 11.x. 11.0.8 is the first release fixed for GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4 and GHSA-hqmv-qgp3-jx75 |
+
+`ts-jest` is pinned to an exact version in `devDependencies`. No commit records why: the pin came with the first commit, and Dependabot moves it one release at a time in the dev-dependencies group.
+
 ## Adding a setting
 
 1. Add it to `PagerDutyPlatformConfig` and `ResolvedConfig` in `src/types/`, and validate it in `src/utils/validators.ts`. A bad value in one alert holds that alert; it must not disable the platform unless nothing can work without it.
