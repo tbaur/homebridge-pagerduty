@@ -65,6 +65,8 @@ export declare class InstanceLock {
     private held;
     private writtenAt;
     constructor(options: InstanceLockOptions);
+    /** True from a successful {@link acquire} until {@link release}, or until a heartbeat finds another owner. */
+    get isHeld(): boolean;
     /** Take the lock unless a live, recent owner has it. Throws only on a file system error. */
     acquire(): LockResult;
     /**
@@ -90,5 +92,11 @@ export declare class InstanceLock {
     private create;
     /** Replace the file in one rename, so a reader never sees half of it. */
     private write;
+    /**
+     * A new name for every write. Containers that share the directory often run
+     * the plugin under the same pid, and with a shared name one would link or
+     * rename the other's file and both would think they hold the lock. The host
+     * and pid only tell a reader whose leftover file it is.
+     */
     private tempPath;
 }

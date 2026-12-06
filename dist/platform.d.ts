@@ -42,7 +42,7 @@ export declare class PagerDutyPlatform implements DynamicPlatformPlugin, Accesso
     private config;
     private diagnosticsTimer;
     private lock;
-    /** The heartbeat while this instance holds the lock, or the retry while it waits for it. */
+    /** The heartbeat while this instance runs, or the retry while it waits for the lock. */
     private lockTimer;
     private lastDiagnosticsHealth;
     constructor(log: Logging, platformConfig: PlatformConfig, api: API);
@@ -62,8 +62,9 @@ export declare class PagerDutyPlatform implements DynamicPlatformPlugin, Accesso
      *
      * On the first try, a file system error lets it start: the state file would
      * hit the same error and disable the platform with a clear reason, and
-     * failing closed here would only hide that reason. While waiting for another
-     * instance, an error keeps it waiting, because that instance is still there.
+     * failing closed here would only hide that reason. The heartbeat then keeps
+     * trying to take the lock. While waiting for another instance, an error
+     * keeps it waiting, because that instance is still there.
      */
     private tryLock;
     private run;
@@ -71,10 +72,17 @@ export declare class PagerDutyPlatform implements DynamicPlatformPlugin, Accesso
     private startSettingsScreen;
     /**
      * Check the lock on a timer, refreshing it when due. If another instance now
-     * owns it, the two raced for a stale lock and this one lost, so it stops
-     * sending and waits rather than share the state file.
+     * owns it, the two raced for the lock and this one lost, so it stops sending
+     * and waits rather than share the state file.
+     *
+     * An instance that started without the lock keeps trying to take it here.
+     * Once it has it, it checks it like any holder.
      */
     private startHeartbeat;
+    /** Refresh the held lock. Returns the other instance that now owns it. */
+    private checkLock;
+    /** Take the lock this instance started without. Returns the live instance that holds it instead. */
+    private takeLockLate;
     /** Stop the controller and wait for the lock, leaving the state file to the other instance. */
     private stepBack;
     private stop;

@@ -19,6 +19,7 @@ import type { API, Logging, PlatformAccessory, PlatformConfig } from 'homebridge
 import { AlertController } from '../../src/controller'
 import { postJson } from '../../src/delivery/http'
 import { PagerDutyPlatform } from '../../src/platform'
+import { InstanceLock } from '../../src/state/instance-lock'
 import { characteristics, FakeAccessory, FakeHapStatusError, fakeHap } from '../helpers/hap'
 import { FAKE_ROUTING_KEY } from '../helpers/secrets'
 import { accepted } from '../helpers/transport'
@@ -504,6 +505,84 @@ describe('when configured', () => {
     expect(log.calls.some((line) => line.startsWith('warn instance lock could not be checked'))).toBe(true)
     expect(log.calls.some((line) => line.startsWith('error saved state could not be loaded'))).toBe(true)
     await fake.shutdown()
+  })
+
+  it('keeps trying to take a lock it started without, then holds it as usual', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate', 'clearImmediate'] })
+    const failed = (): never => {
+      throw Object.assign(new Error('i/o error'), { code: 'EIO' })
+    }
+    jest.spyOn(InstanceLock.prototype, 'acquire').mockImplementationOnce(failed).mockImplementationOnce(failed)
+    const stops = jest.spyOn(AlertController.prototype, 'stop')
+    try {
+      const lockPath = join(dir, 'homebridge-pagerduty', 'instance.lock')
+      const { fake, log } = create(config())
+      fake.launch()
+      expect(log.calls).toContain('warn instance lock could not be checked (i/o error (EIO)); starting without it')
+      expect(log.calls.at(-1)).toBe('info Platform ready')
+      expect(existsSync(lockPath)).toBe(false)
+
+      jest.advanceTimersByTime(30_000)
+      expect(log.calls).toContain('debug instance lock could not be checked (i/o error (EIO)); still running without it')
+      expect(existsSync(lockPath)).toBe(false)
+
+      jest.advanceTimersByTime(30_000)
+      expect(log.calls).toContain('info instance lock taken')
+      expect(JSON.parse(readFileSync(lockPath, 'utf8'))).toEqual(expect.objectContaining({ pid: process.pid }))
+      expect(onOf(fake.registered[0]!).read()).toBe(false)
+
+      // Held now, so it checks the owner like any holder, and steps back if it lost.
+      writeFileSync(lockPath, JSON.stringify({ pid: process.ppid, heartbeatAt: Date.now() }))
+      jest.advanceTimersByTime(30_000)
+      await waitFor(() => log.calls.some((line) => line.endsWith('cached accessory(ies) inactive')))
+      expect(log.calls.filter((line) => line.startsWith('error'))).toEqual([
+        `error another homebridge-pagerduty instance (pid ${process.ppid}) took this storage directory's lock. `
+        + 'This one stops sending and waits, so the two do not overwrite each other\'s state',
+      ])
+      expect(stops).toHaveBeenCalledTimes(1)
+      rmSync(lockPath)
+      await fake.shutdown()
+    } finally {
+      stops.mockRestore()
+      jest.useRealTimers()
+    }
+  })
+
+  it('steps back when a live instance holds the lock it started without', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate', 'clearImmediate'] })
+    jest.spyOn(InstanceLock.prototype, 'acquire').mockImplementationOnce(() => {
+      throw Object.assign(new Error('i/o error'), { code: 'EIO' })
+    })
+    const stops = jest.spyOn(AlertController.prototype, 'stop')
+    try {
+      const lockPath = join(dir, 'homebridge-pagerduty', 'instance.lock')
+      const { fake, log } = create(config())
+      fake.launch()
+      const leak = fake.registered[0]!
+      expect(onOf(leak).read()).toBe(false)
+
+      writeFileSync(lockPath, JSON.stringify({ pid: process.ppid, heartbeatAt: Date.now() }))
+      jest.advanceTimersByTime(30_000)
+      // Stepping back waits for the final state write.
+      await waitFor(() => log.calls.some((line) => line.endsWith('cached accessory(ies) inactive')))
+      expect(log.calls.filter((line) => line.startsWith('error'))).toEqual([
+        `error another homebridge-pagerduty instance (pid ${process.ppid}) took this storage directory's lock. `
+        + 'This one stops sending and waits, so the two do not overwrite each other\'s state',
+      ])
+      expect(stops).toHaveBeenCalledTimes(1)
+      expect(() => onOf(leak).read()).toThrow(FakeHapStatusError)
+      expect(JSON.parse(readFileSync(lockPath, 'utf8'))).toEqual({ pid: process.ppid, heartbeatAt: expect.any(Number) })
+
+      rmSync(lockPath)
+      jest.advanceTimersByTime(30_000)
+      expect(log.calls).toContain('info the other instance is gone; starting')
+      expect(log.calls.at(-1)).toBe('info Platform ready')
+      expect(onOf(leak).read()).toBe(false)
+      await fake.shutdown()
+    } finally {
+      stops.mockRestore()
+      jest.useRealTimers()
+    }
   })
 
   it('ignores a cached accessory with an unreadable context', async () => {

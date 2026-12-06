@@ -45,6 +45,15 @@ function writeHolder(value: unknown): void {
   writeFileSync(path, typeof value === 'string' ? value : JSON.stringify(value))
 }
 
+/** What follows the lock's path in each temporary file the spy saw written. */
+function tempNames(write: jest.SpiedFunction<typeof fs.writeFileSync>): string[] {
+  return write.mock.calls.map(([target]) => {
+    const name = String(target)
+    expect(name.startsWith(`${path}.`)).toBe(true)
+    return name.slice(path.length)
+  })
+}
+
 function code(name: string): Error {
   return Object.assign(new Error(name), { code: name })
 }
@@ -52,22 +61,27 @@ function code(name: string): Error {
 describe('InstanceLock: taking the lock', () => {
   it('takes a free lock, owner-only, naming its host and pid, and releases it', () => {
     const subject = lock()
+    expect(subject.isHeld).toBe(false)
 
     expect(subject.acquire()).toEqual({ held: true })
+    expect(subject.isHeld).toBe(true)
     expect(holder()).toEqual({ pid: 100, host: 'host-a', heartbeatAt: NOW })
     if (process.platform !== 'win32') {
       expect(statSync(path).mode & 0o777).toBe(0o600)
     }
 
     subject.release()
+    expect(subject.isHeld).toBe(false)
     expect(() => statSync(path)).toThrow()
     expect(readdirSync(join(dir, 'homebridge-pagerduty'))).toEqual([])
   })
 
   it('waits for a live owner on this host with a recent heartbeat', () => {
     lock({ pid: 200 }).acquire()
+    const subject = lock()
 
-    expect(lock().acquire()).toEqual({ held: false, holder: { pid: 200, host: 'host-a', heartbeatAt: NOW } })
+    expect(subject.acquire()).toEqual({ held: false, holder: { pid: 200, host: 'host-a', heartbeatAt: NOW } })
+    expect(subject.isHeld).toBe(false)
     expect(holder()).toEqual({ pid: 200, host: 'host-a', heartbeatAt: NOW })
   })
 
@@ -144,6 +158,48 @@ describe('InstanceLock: two instances at once', () => {
     expect(() => lock().acquire()).toThrow('the instance lock kept changing while it was being taken')
   })
 
+  it('names each temporary file after its host and pid, and makes it unique', () => {
+    const write = jest.spyOn(fs, 'writeFileSync')
+    const first = lock()
+    first.acquire()
+    first.release()
+    const otherHost = lock({ host: 'host-b' })
+    otherHost.acquire()
+    otherHost.release()
+    lock().acquire()
+
+    const temps = tempNames(write)
+    expect(temps).toHaveLength(3)
+    expect(temps[0]).toMatch(/^\.host-a\.100\.[0-9a-f-]{36}\.tmp$/)
+    expect(temps[1]).toMatch(/^\.host-b\.100\.[0-9a-f-]{36}\.tmp$/)
+    expect(temps[2]).toMatch(/^\.host-a\.100\.[0-9a-f-]{36}\.tmp$/)
+    expect(new Set(temps).size).toBe(3)
+  })
+
+  it('keeps a host name that is not safe in a file name out of the temporary file\'s name', () => {
+    const host = `../${'x'.repeat(300)}`
+    const write = jest.spyOn(fs, 'writeFileSync')
+
+    expect(lock({ host }).acquire()).toEqual({ held: true })
+    expect(holder()).toEqual({ pid: 100, host, heartbeatAt: NOW })
+    expect(tempNames(write)).toEqual([expect.stringMatching(/^\.\.\._x{61}\.100\.[0-9a-f-]{36}\.tmp$/)])
+  })
+
+  it('lets one of two containers with the same pid take the lock while the other waits', () => {
+    // The other container writes its temporary file and links it while this
+    // one sits between writing its own and linking it.
+    const other = lock({ host: 'host-b' })
+    const write = jest.spyOn(fs, 'writeFileSync').mockImplementationOnce((...args) => {
+      write.mockRestore()
+      fs.writeFileSync(...args)
+      expect(other.acquire()).toEqual({ held: true })
+    })
+
+    expect(lock().acquire()).toEqual({ held: false, holder: { pid: 100, host: 'host-b', heartbeatAt: NOW } })
+    expect(holder()).toEqual({ pid: 100, host: 'host-b', heartbeatAt: NOW })
+    expect(readdirSync(join(dir, 'homebridge-pagerduty'))).toEqual(['instance.lock'])
+  })
+
   it('reports a file system that cannot link, and leaves no temporary file', () => {
     jest.spyOn(fs, 'linkSync').mockImplementation(() => {
       throw code('ENOTSUP')
@@ -199,6 +255,7 @@ describe('InstanceLock: holding the lock', () => {
     writeHolder({ pid: 200, host: 'host-a', heartbeatAt: NOW })
 
     expect(subject.heartbeat()).toEqual({ pid: 200, host: 'host-a', heartbeatAt: NOW })
+    expect(subject.isHeld).toBe(false)
     expect(subject.heartbeat()).toBeUndefined()
     subject.release()
     expect(holder()).toEqual({ pid: 200, host: 'host-a', heartbeatAt: NOW })

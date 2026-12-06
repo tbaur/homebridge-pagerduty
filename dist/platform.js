@@ -68,7 +68,7 @@ class PagerDutyPlatform {
     config;
     diagnosticsTimer;
     lock;
-    /** The heartbeat while this instance holds the lock, or the retry while it waits for it. */
+    /** The heartbeat while this instance runs, or the retry while it waits for the lock. */
     lockTimer;
     lastDiagnosticsHealth = null;
     constructor(log, platformConfig, api) {
@@ -145,8 +145,9 @@ class PagerDutyPlatform {
      *
      * On the first try, a file system error lets it start: the state file would
      * hit the same error and disable the platform with a clear reason, and
-     * failing closed here would only hide that reason. While waiting for another
-     * instance, an error keeps it waiting, because that instance is still there.
+     * failing closed here would only hide that reason. The heartbeat then keeps
+     * trying to take the lock. While waiting for another instance, an error
+     * keeps it waiting, because that instance is still there.
      */
     tryLock(lock, firstTry) {
         let result;
@@ -221,24 +222,46 @@ class PagerDutyPlatform {
     }
     /**
      * Check the lock on a timer, refreshing it when due. If another instance now
-     * owns it, the two raced for a stale lock and this one lost, so it stops
-     * sending and waits rather than share the state file.
+     * owns it, the two raced for the lock and this one lost, so it stops sending
+     * and waits rather than share the state file.
+     *
+     * An instance that started without the lock keeps trying to take it here.
+     * Once it has it, it checks it like any holder.
      */
     startHeartbeat(lock, config) {
         this.lockTimer = setInterval(() => {
-            let other;
-            try {
-                other = lock.heartbeat();
-            }
-            catch (error) {
-                this.log.debug(`instance lock heartbeat failed: ${(0, utils_1.describeError)(error)}`);
-                return;
-            }
+            const other = lock.isHeld ? this.checkLock(lock) : this.takeLockLate(lock);
             if (other !== undefined) {
                 void this.stepBack(lock, other, config);
             }
         }, settings_1.LOCK_CHECK_MS);
         this.lockTimer.unref();
+    }
+    /** Refresh the held lock. Returns the other instance that now owns it. */
+    checkLock(lock) {
+        try {
+            return lock.heartbeat();
+        }
+        catch (error) {
+            this.log.debug(`instance lock heartbeat failed: ${(0, utils_1.describeError)(error)}`);
+            return undefined;
+        }
+    }
+    /** Take the lock this instance started without. Returns the live instance that holds it instead. */
+    takeLockLate(lock) {
+        let result;
+        try {
+            result = lock.acquire();
+        }
+        catch (error) {
+            this.log.debug(`instance lock could not be checked (${(0, utils_1.describeError)(error)}); still running without it`);
+            return undefined;
+        }
+        if (!result.held) {
+            return result.holder;
+        }
+        this.log.info('instance lock taken');
+        return undefined;
     }
     /** Stop the controller and wait for the lock, leaving the state file to the other instance. */
     async stepBack(lock, other, config) {

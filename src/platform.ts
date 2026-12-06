@@ -55,7 +55,7 @@ import {
 } from './settings'
 import { isSwitchHeld } from './signals/config'
 import { signalRefKey } from './signals/schema'
-import { InstanceLock, type LockHolder } from './state/instance-lock'
+import { InstanceLock, type LockHolder, type LockResult } from './state/instance-lock'
 import type {
   AccessoryContext,
   DeliveryFaultReport,
@@ -120,7 +120,7 @@ export class PagerDutyPlatform implements DynamicPlatformPlugin, AccessoryHost {
 
   private lock: InstanceLock | undefined
 
-  /** The heartbeat while this instance holds the lock, or the retry while it waits for it. */
+  /** The heartbeat while this instance runs, or the retry while it waits for the lock. */
   private lockTimer: ReturnType<typeof setInterval> | undefined
 
   private lastDiagnosticsHealth: 'healthy' | 'degraded' | null = null
@@ -205,8 +205,9 @@ export class PagerDutyPlatform implements DynamicPlatformPlugin, AccessoryHost {
    *
    * On the first try, a file system error lets it start: the state file would
    * hit the same error and disable the platform with a clear reason, and
-   * failing closed here would only hide that reason. While waiting for another
-   * instance, an error keeps it waiting, because that instance is still there.
+   * failing closed here would only hide that reason. The heartbeat then keeps
+   * trying to take the lock. While waiting for another instance, an error
+   * keeps it waiting, because that instance is still there.
    */
   private tryLock(lock: InstanceLock, firstTry: boolean): boolean {
     let result: ReturnType<InstanceLock['acquire']>
@@ -282,23 +283,46 @@ export class PagerDutyPlatform implements DynamicPlatformPlugin, AccessoryHost {
 
   /**
    * Check the lock on a timer, refreshing it when due. If another instance now
-   * owns it, the two raced for a stale lock and this one lost, so it stops
-   * sending and waits rather than share the state file.
+   * owns it, the two raced for the lock and this one lost, so it stops sending
+   * and waits rather than share the state file.
+   *
+   * An instance that started without the lock keeps trying to take it here.
+   * Once it has it, it checks it like any holder.
    */
   private startHeartbeat(lock: InstanceLock, config: ResolvedConfig): void {
     this.lockTimer = setInterval(() => {
-      let other: LockHolder | undefined
-      try {
-        other = lock.heartbeat()
-      } catch (error) {
-        this.log.debug(`instance lock heartbeat failed: ${describeError(error)}`)
-        return
-      }
+      const other = lock.isHeld ? this.checkLock(lock) : this.takeLockLate(lock)
       if (other !== undefined) {
         void this.stepBack(lock, other, config)
       }
     }, LOCK_CHECK_MS)
     this.lockTimer.unref()
+  }
+
+  /** Refresh the held lock. Returns the other instance that now owns it. */
+  private checkLock(lock: InstanceLock): LockHolder | undefined {
+    try {
+      return lock.heartbeat()
+    } catch (error) {
+      this.log.debug(`instance lock heartbeat failed: ${describeError(error)}`)
+      return undefined
+    }
+  }
+
+  /** Take the lock this instance started without. Returns the live instance that holds it instead. */
+  private takeLockLate(lock: InstanceLock): LockHolder | undefined {
+    let result: LockResult
+    try {
+      result = lock.acquire()
+    } catch (error) {
+      this.log.debug(`instance lock could not be checked (${describeError(error)}); still running without it`)
+      return undefined
+    }
+    if (!result.held) {
+      return result.holder
+    }
+    this.log.info('instance lock taken')
+    return undefined
   }
 
   /** Stop the controller and wait for the lock, leaving the state file to the other instance. */
