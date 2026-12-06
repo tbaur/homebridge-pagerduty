@@ -102,10 +102,21 @@ describe('validateConfig: platform fields', () => {
     expect(result.warnings).toEqual(['region apac is not us or eu; using us'])
   })
 
-  it('makes a bad source fatal, because it is part of every dedup key', () => {
-    expect(validateConfig(base({ source: 'has space' })).status).toBe('invalid')
+  it('makes a source that is set but invalid fatal, because guessing one could merge alerts with another install', () => {
+    expect(validateConfig(base({ source: 'has space' })).errors)
+      .toEqual(['source must be 1-32 letters, digits, dot, underscore or hyphen'])
     expect(validateConfig(base({ source: 7 })).status).toBe('invalid')
+    expect(validateConfig(base({ source: 's'.repeat(33) })).status).toBe('invalid')
     expect(ok(base({ source: 'cabin.v2' })).source).toBe('cabin.v2')
+  })
+
+  it.each([[null], [''], ['   ']])('uses the default source for %p, with a warning, so every alert still pages', (source) => {
+    const result = validateConfig(base({ source }))
+
+    expect(result.status).toBe('ok')
+    expect(result.config?.source).toBe('homebridge')
+    expect(result.config?.alerts.map((alert) => alert.id)).toEqual(['leak'])
+    expect(result.warnings).toEqual(['source is blank; using homebridge'])
   })
 
   it('clamps maintenance.maxMinutes into range and defaults a non-number', () => {
@@ -372,9 +383,6 @@ describe('validateConfig: alerts', () => {
   })
 
   it.each<[string, Record<string, unknown>, string]>([
-    ['a missing name', { name: undefined }, 'name is missing'],
-    ['a name with a newline', { name: 'Leak\nforged' }, 'name contains control characters'],
-    ['a name that is too long', { name: 'n'.repeat(65) }, 'name is longer than 64 characters'],
     ['a summary that is too long', { summary: 's'.repeat(1025) }, 'summary is longer than 1024 characters'],
     ['no levels', { levels: [] }, 'levels must list 1 to 4 entries'],
     ['too many levels', { levels: [{ severity: 'info' }, { severity: 'warning' }, { severity: 'error' }, { severity: 'critical' }, { severity: 'info' }] }, 'levels must list 1 to 4 entries'],
@@ -393,6 +401,45 @@ describe('validateConfig: alerts', () => {
     expect(result.config?.heldAlertIds).toEqual(['leak'])
     expect(result.warnings.join('\n')).toContain(problem)
     expect(result.warnings.join('\n')).toContain('alert leak is held until fixed')
+  })
+
+  it.each<[string, unknown, string, string]>([
+    ['a missing name', undefined, 'leak', 'alert leak: name is missing; using leak'],
+    ['a null name', null, 'leak', 'alert leak: name is missing; using leak'],
+    ['a blank name', '   ', 'leak', 'alert leak: name is missing; using leak'],
+    ['a name that is not text', 7, 'leak', 'alert leak: name is not text; using leak'],
+    ['a name with a newline', 'Leak\nforged', 'Leak forged', 'alert leak: name Leak�forged contains control characters; using Leak forged'],
+    ['a name of only control characters', '\u0007', 'leak', 'alert leak: name � contains control characters; using leak'],
+    ['a name that is too long', 'n'.repeat(65), 'n'.repeat(64), `alert leak: name ${'n'.repeat(65)} is longer than 64 characters; using ${'n'.repeat(64)}`],
+    ['a long name cut at a space', `${'a'.repeat(63)} bcd`, 'a'.repeat(63), `alert leak: name ${'a'.repeat(63)} bcd is longer than 64 characters; using ${'a'.repeat(63)}`],
+    ['a long name cut at a character that takes two UTF-16 units', `${'n'.repeat(63)}\u{1D400}x`, 'n'.repeat(63), `alert leak: name ${'n'.repeat(63)}\u{1D400}x is longer than 64 characters; using ${'n'.repeat(63)}`],
+    [
+      'a long name with a newline',
+      `Leak\n${'n'.repeat(64)}`,
+      `Leak ${'n'.repeat(59)}`,
+      `alert leak: name Leak�${'n'.repeat(64)} contains control characters and is longer than 64 characters; using Leak ${'n'.repeat(59)}`,
+    ],
+  ])('pages an alert with %s, using a name that works and a warning that names the alert', (_name, name, used, warning) => {
+    const result = validateConfig(base({ alerts: [{ id: 'leak', name, summary: 'Water detected', levels: [{ severity: 'critical' }] }] }))
+
+    expect(result.status).toBe('ok')
+    expect(result.config?.heldAlertIds).toEqual([])
+    expect(result.config?.alerts[0]?.name).toBe(used)
+    expect(result.warnings).toEqual([warning])
+    const switchName = result.config?.alerts[0]?.levels[0]?.name ?? ''
+    expect(switchName.length).toBeLessThanOrEqual(64)
+    expect(HOMEKIT_NAME_PATTERN.test(switchName)).toBe(true)
+  })
+
+  it('still holds an alert with another bad field when its name is also unusable', () => {
+    const result = validateConfig(base({ alerts: [{ id: 'leak', summary: 'Water detected', levels: [] }] }))
+
+    expect(result.config?.alerts).toEqual([])
+    expect(result.config?.heldAlertIds).toEqual(['leak'])
+    expect(result.warnings).toEqual([
+      'alert leak: name is missing; using leak',
+      'alert leak is held until fixed (nothing is sent or removed): levels must list 1 to 4 entries',
+    ])
   })
 })
 

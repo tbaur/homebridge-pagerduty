@@ -15,7 +15,8 @@
  *   anyone their automations.
  * - **One bad alert.** An entry with a readable `id` but a bad field is
  *   *held*: its state and accessories stay exactly as they were and nothing is
- *   sent for it. Treating it as removed would resolve a live incident.
+ *   sent for it. Treating it as removed would resolve a live incident. A bad
+ *   name never holds an alert; it is fixed instead, with a warning.
  *
  * Nothing here ever puts the routing key into a message: not its length, not
  * a prefix, not "you typed ... ". Validation says whether it is usable.
