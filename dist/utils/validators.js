@@ -34,6 +34,7 @@ const schema_1 = require("../signals/schema");
 const settings_1 = require("../settings");
 const types_1 = require("../types");
 const redact_1 = require("./redact");
+const text_1 = require("./text");
 /** Pattern for the integration key. Ruleset keys start with `R`; same shape. */
 exports.ROUTING_KEY_PATTERN = /^[A-Za-z0-9]{32}$/;
 exports.SOURCE_PATTERN = /^[A-Za-z0-9._-]{1,32}$/;
@@ -435,7 +436,7 @@ function alertPrefix(input) {
     const text = value.trim();
     const cleaned = homeKitPrefix(text);
     const tooLong = cleaned.length > settings_1.MAX_NAME_LENGTH;
-    const fitted = tooLong ? cutToLength(cleaned, settings_1.MAX_NAME_LENGTH).trimEnd() : cleaned;
+    const fitted = tooLong ? (0, text_1.cutToLength)(cleaned, settings_1.MAX_NAME_LENGTH).trimEnd() : cleaned;
     const prefix = fitted.length > 0 ? fitted : id;
     if (prefix !== text) {
         const reasons = [];
@@ -507,18 +508,7 @@ function levelSwitchName(prefix, severity) {
     if (combined.length <= settings_1.MAX_NAME_LENGTH) {
         return combined;
     }
-    return `${cutToLength(prefix, settings_1.MAX_NAME_LENGTH - suffix.length - 1).trimEnd()} ${suffix}`;
-}
-/** The longest start of `text` that fits in `max` UTF-16 units, cut between code points. */
-function cutToLength(text, max) {
-    let cut = '';
-    for (const character of text) {
-        if (cut.length + character.length > max) {
-            break;
-        }
-        cut += character;
-    }
-    return cut;
+    return `${(0, text_1.cutToLength)(prefix, settings_1.MAX_NAME_LENGTH - suffix.length - 1).trimEnd()} ${suffix}`;
 }
 function validateMinutes(value, problems) {
     if (value === undefined) {

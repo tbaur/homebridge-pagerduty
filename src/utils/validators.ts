@@ -63,6 +63,7 @@ import type {
 } from '../types'
 import { isSeverity } from '../types'
 import { forLog } from './redact'
+import { cutToLength } from './text'
 
 /** Outcome of validating a platform configuration block. */
 export interface ConfigValidationResult {
@@ -597,18 +598,6 @@ export function levelSwitchName(prefix: string, severity: Severity): string {
     return combined
   }
   return `${cutToLength(prefix, MAX_NAME_LENGTH - suffix.length - 1).trimEnd()} ${suffix}`
-}
-
-/** The longest start of `text` that fits in `max` UTF-16 units, cut between code points. */
-function cutToLength(text: string, max: number): string {
-  let cut = ''
-  for (const character of text) {
-    if (cut.length + character.length > max) {
-      break
-    }
-    cut += character
-  }
-  return cut
 }
 
 function validateMinutes(value: unknown, problems: string[]): number {

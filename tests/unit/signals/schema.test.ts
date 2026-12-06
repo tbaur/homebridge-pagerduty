@@ -74,11 +74,22 @@ describe('validateRow', () => {
     ['a bad severity', { severity: 'urgent' }],
     ['active out of range', { active: 2 }],
     ['an empty summary', { summary: '' }],
-    ['a long summary', { summary: 's'.repeat(1025) }],
     ['a non-numeric time', { updated_at: 'now' }],
     ['an infinite time', { updated_at: Number.POSITIVE_INFINITY }],
   ])('rejects %s', (_name, patch) => {
     expect(validateRow({ ...row, ...patch })).toBeUndefined()
+  })
+
+  it('reads a summary longer than PagerDuty takes, cut to fit, rather than dropping the page', () => {
+    expect(validateRow({ ...row, summary: 's'.repeat(1025) })?.summary).toBe('s'.repeat(1024))
+  })
+
+  it('reads a summary that the table accepts in characters but is longer in UTF-16 units, cut between characters', () => {
+    const summary = '\u{1F525}'.repeat(600)
+    const read = validateRow({ ...row, summary })?.summary
+
+    expect(read).toBe('\u{1F525}'.repeat(512))
+    expect(read?.length).toBe(1024)
   })
 })
 
