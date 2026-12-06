@@ -36,6 +36,8 @@ module.exports = [
       'node_modules/**',
       'coverage/**',
       'dist/**',
+      // Claude Code keeps worktrees, each a full copy of the repo, here.
+      '.claude/**',
     ],
   },
   {

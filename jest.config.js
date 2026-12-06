@@ -52,7 +52,13 @@ module.exports = {
   testPathIgnorePatterns: [
     '/node_modules/',
     '/dist/',
+    // Claude Code keeps worktrees, each a full copy of the repo, here. Anchored
+    // to <rootDir>: a worktree's own path contains `/.claude/`, so a bare
+    // pattern would skip every test when Jest runs inside one.
+    '<rootDir>/\\.claude/',
   ],
+  // Also keeps the worktrees out of Jest's module map, not only out of the run.
+  modulePathIgnorePatterns: ['<rootDir>/\\.claude/'],
 
   setupFilesAfterEnv: ['<rootDir>/tests/setup.js'],
 
