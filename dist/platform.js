@@ -76,7 +76,7 @@ class PagerDutyPlatform {
         this.api = api;
         this.pluginVersion = (0, settings_1.readPluginVersion)(log);
         if (runningInstances.has(api)) {
-            this.log.error('a second PagerDuty platform is configured; only one is supported per Homebridge. This one is disabled');
+            this.log.error('a second PagerDuty platform is configured; only one is supported per Homebridge. This one is disabled: remove the extra PagerDuty block from config.json');
             return;
         }
         runningInstances.add(api);
@@ -92,7 +92,7 @@ class PagerDutyPlatform {
                 for (const error of result.errors) {
                     this.log.error(error);
                 }
-                this.log.error('platform disabled; cached accessories kept');
+                this.log.error('platform disabled; cached accessories kept. Nothing pages until the settings named above are fixed and Homebridge restarts');
             }
             api.on('didFinishLaunching', () => this.keepRestoredUnavailable());
             return;
@@ -180,8 +180,10 @@ class PagerDutyPlatform {
             controller.start();
         }
         catch (error) {
-            const why = error instanceof utils_1.StateUnreadableError ? 'saved state could not be loaded' : 'startup failed';
-            this.log.error(`${why}: ${(0, utils_1.describeError)(error)}. Platform disabled; cached accessories kept`);
+            const [why, action] = error instanceof utils_1.StateUnreadableError
+                ? ['saved state could not be loaded', 'check that the homebridge-pagerduty folder in the Homebridge storage directory, and the state.json in it, can be read and written']
+                : ['startup failed', 'please report this with the log'];
+            this.log.error(`${why}: ${(0, utils_1.describeError)(error)}. Platform disabled; cached accessories kept. Nothing pages until this is fixed: ${action}`);
             this.keepRestoredUnavailable();
             lock.release();
             return;
