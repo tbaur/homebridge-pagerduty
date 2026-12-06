@@ -20,6 +20,7 @@ exports.cancelDisabledResolveTimers = cancelDisabledResolveTimers;
 exports.nextDeadline = nextDeadline;
 exports.applyRows = applyRows;
 exports.applySignalSwitchWrite = applySignalSwitchWrite;
+exports.pruneLevels = pruneLevels;
 exports.pruneSignals = pruneSignals;
 exports.applyKeyChange = applyKeyChange;
 const settings_1 = require("../settings");
@@ -210,6 +211,34 @@ function applySignalSwitchWrite(state, refKey, write) {
     }
     state.switches[refKey] = { on: write.on, changedAt: write.at };
     return true;
+}
+/**
+ * Drop level state that no configured level owns.
+ *
+ * A level removed from an alert, or one whose severity changed, leaves its
+ * last state behind. Kept, a level that was on would come back on by itself
+ * when the level is added again, and page with nobody touching a switch. A
+ * held alert keeps every level, because its levels could not be read. A
+ * resolve timer whose alert has no level left on is cleared too. Returns true
+ * when anything was dropped.
+ */
+function pruneLevels(state, alerts, heldIds) {
+    const configured = new Set(alerts.flatMap((alert) => alert.levels.map((level) => (0, model_1.levelKey)(alert.id, level.severity))));
+    let changed = false;
+    for (const key of Object.keys(state.levels)) {
+        if (!configured.has(key) && !heldIds.includes(key.slice(0, key.lastIndexOf(':')))) {
+            delete state.levels[key];
+            changed = true;
+        }
+    }
+    // A timer started by a level that is gone has nothing left to turn off.
+    for (const alert of alerts) {
+        if ((state.alerts[alert.id]?.resolveAt ?? null) !== null && !isAnyLevelOn(state, alert)) {
+            state.alerts[alert.id] = { resolveAt: null };
+            changed = true;
+        }
+    }
+    return changed;
 }
 /**
  * Drop remembered rows from plugins that are no longer allowed, and switch

@@ -462,6 +462,21 @@ describe('restarts', () => {
     expect(Object.keys((await stateOnDisk(second)).levels)).toEqual([])
   })
 
+  it('does not page when a level that was on is removed and later added back', async () => {
+    const both = resolvedConfig({ alerts: [leveledAlert('freezer', ['warning', 'critical'])] })
+    const first = start(both)
+    first.controller.setLevel('freezer', 'warning', true)
+    await flush()
+
+    const second = await restart(first, resolvedConfig({ alerts: [leveledAlert('freezer', ['critical'])] }))
+    await flush()
+    const third = await restart(second, both)
+    await flush()
+
+    expect(third.api.actions).toEqual(['trigger homebridge/freezer warning', 'resolve homebridge/freezer'])
+    expect(third.controller.isLevelOn('freezer', 'warning')).toBe(false)
+  })
+
   it('leaves a held alert exactly as it was', async () => {
     const first = start()
     first.controller.setLevel('leak', 'critical', true)

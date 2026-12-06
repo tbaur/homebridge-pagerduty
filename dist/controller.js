@@ -654,15 +654,14 @@ class AlertController {
         }
         return swept;
     }
-    /** Drop switch and timer state for alerts removed from config. Their delivered records stay, so they are resolved. */
+    /**
+     * Drop switch state for levels and alerts removed from config, and timers
+     * for removed alerts. Their delivered records stay, so they are resolved.
+     */
     forgetRemovedAlerts() {
         const state = this.requireState();
+        (0, mutations_1.pruneLevels)(state, this.config.alerts, this.config.heldAlertIds);
         const kept = new Set([...this.alertsById.keys(), ...this.config.heldAlertIds]);
-        for (const key of Object.keys(state.levels)) {
-            if (!kept.has(key.slice(0, key.lastIndexOf(':')))) {
-                delete state.levels[key];
-            }
-        }
         for (const id of Object.keys(state.alerts)) {
             if (!kept.has(id)) {
                 delete state.alerts[id];

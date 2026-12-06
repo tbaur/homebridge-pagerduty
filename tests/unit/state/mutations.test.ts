@@ -18,6 +18,7 @@ import {
   isAnyLevelOn,
   applySignalSwitchWrite,
   nextDeadline,
+  pruneLevels,
   pruneSignals,
 } from '../../../src/state/mutations'
 import type { ResolvedAlert, SignalRow } from '../../../src/types'
@@ -301,6 +302,37 @@ describe('applySignalSwitchWrite', () => {
 
     expect(applySignalSwitchWrite(state, 'homebridge-example/door', { on: true, at: 5 })).toBe(true)
     expect(isSignalSwitchOn(state, 'homebridge-example/door')).toBe(true)
+  })
+})
+
+describe('pruneLevels', () => {
+  it('forgets a level that is no longer configured, so it cannot come back on by itself', () => {
+    const state = emptyState()
+    state.levels['freezer:warning'] = { on: true, changedAt: 1 }
+    state.levels['freezer:critical'] = { on: false, changedAt: 1 }
+    state.levels['gone:critical'] = { on: true, changedAt: 1 }
+
+    expect(pruneLevels(state, [leveledAlert('freezer', ['critical'])], [])).toBe(true)
+    expect(Object.keys(state.levels)).toEqual(['freezer:critical'])
+    expect(pruneLevels(state, [leveledAlert('freezer', ['critical'])], [])).toBe(false)
+  })
+
+  it('clears a resolve timer that only a removed level was keeping', () => {
+    const state = emptyState()
+    state.levels['freezer:warning'] = { on: true, changedAt: 1 }
+    state.alerts.freezer = { resolveAt: 60 * MINUTE }
+
+    expect(pruneLevels(state, [{ ...leveledAlert('freezer', ['critical']), resolveAfterMinutes: 60 }], [])).toBe(true)
+    expect(state.alerts.freezer).toEqual({ resolveAt: null })
+  })
+
+  it('keeps every level of a held alert, whose levels could not be read', () => {
+    const state = emptyState()
+    state.levels['freezer:warning'] = { on: true, changedAt: 1 }
+    state.levels['freezer:info'] = { on: false, changedAt: 1 }
+
+    expect(pruneLevels(state, [], ['freezer'])).toBe(false)
+    expect(Object.keys(state.levels).sort()).toEqual(['freezer:info', 'freezer:warning'])
   })
 })
 
