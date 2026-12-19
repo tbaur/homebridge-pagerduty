@@ -33,7 +33,7 @@ If a key leaks, delete the integration in PagerDuty, create a new one, and put t
 - **Bounded I/O.** Separate connect and total timeouts on every request, a cap on the response size, and no redirects followed.
 - **Owner-only files.** Everything the plugin writes is readable only by its owner: the `homebridge-pagerduty` directory in the Homebridge storage directory and everything in it, and the settings screen file next to it. Its directories and the signal store are tightened, with a log line, when found with a looser mode. [README-DETAILED.md](docs/README-DETAILED.md#reliability-in-detail) lists the files.
 - **No runtime dependencies.** HTTPS and SQLite come from Node.
-- **Dependencies audited.** CI runs `npm audit` on the runtime tree and OSV-Scanner on the full tree.
+- **Dependencies audited.** CI fails on a moderate or worse runtime advisory or a high or worse advisory anywhere in the tree, and the publish job repeats the runtime audit. OSV-Scanner also scans the full tree.
 - **A CI step rejects key-shaped strings** in the docs, source, tests, scripts, schema and workflows, so a key cannot be committed by accident. Tests build their fake keys at runtime, and the suite refuses to run if `PAGERDUTY_ROUTING_KEY` is set.
 - **Opt-in diagnostics are logs only.** `options.diagnosticsInterval` writes a periodic health line from in-memory counters. It makes no network call, and its config summary shows the key only as present or absent.
 
