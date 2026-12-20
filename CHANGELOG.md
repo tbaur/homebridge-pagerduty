@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.3.1](https://github.com/tbaur/homebridge-pagerduty/compare/v2.3.0...v2.3.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* keep lint and test tools away from the published package ([fe9f9f2](https://github.com/tbaur/homebridge-pagerduty/commit/fe9f9f228a29ba357d868e6e1741df87876c3527))
+
 ## [2.3.0](https://github.com/tbaur/homebridge-pagerduty/compare/v2.2.0...v2.3.0) (2026-12-06)
 
 
