@@ -22,7 +22,7 @@ flowchart LR
 
 PagerDuty facts live in [docs/EVENTS-API.md](docs/EVENTS-API.md), and the signal store interface in [docs/SIGNALS.md](docs/SIGNALS.md) and [docs/SIGNALS-AGENT.md](docs/SIGNALS-AGENT.md), not here.
 
-`dist/` is committed so a git install works. CI fails if it drifts from `src/`. Run `npm run build` and commit `dist/` with every source change. Do not add a `prepare` script: it dirties the tree on every `npm install`. `prepublishOnly` rebuilds before a publish.
+`dist/` is committed so a git install works. CI fails if it drifts from `src/`. Run `npm run build` and commit `dist/` with every source change. Do not add a `prepare` script: it dirties the tree on every `npm install`. A release rebuilds from a clean `dist/` and fails if the result differs from the committed one.
 
 ## Invariants
 
