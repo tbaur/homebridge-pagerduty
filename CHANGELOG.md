@@ -1,5 +1,22 @@
 # Changelog
 
+## [2.3.2](https://github.com/tbaur/homebridge-pagerduty/compare/v2.3.1...v2.3.2) (2026-12-29)
+
+
+### Bug Fixes
+
+* end maintenance and resolve timers on time after a clock correction ([ff621d5](https://github.com/tbaur/homebridge-pagerduty/commit/ff621d554d00c2f3a565378e8970190850707778))
+* keep an existing signal switch when a new one passes the limit of 20 ([ff621d5](https://github.com/tbaur/homebridge-pagerduty/commit/ff621d554d00c2f3a565378e8970190850707778))
+* keep signals active when the signal store file is lost ([ff621d5](https://github.com/tbaur/homebridge-pagerduty/commit/ff621d554d00c2f3a565378e8970190850707778))
+* keep switches and incidents when an alert's id is damaged ([ff621d5](https://github.com/tbaur/homebridge-pagerduty/commit/ff621d554d00c2f3a565378e8970190850707778))
+* keep the delivery sensor open across a restart during an outage ([ff621d5](https://github.com/tbaur/homebridge-pagerduty/commit/ff621d554d00c2f3a565378e8970190850707778))
+* keep the maintenance switch when its setting cannot be read ([ff621d5](https://github.com/tbaur/homebridge-pagerduty/commit/ff621d554d00c2f3a565378e8970190850707778))
+* name signals at startup that have been active for a day or more ([ff621d5](https://github.com/tbaur/homebridge-pagerduty/commit/ff621d554d00c2f3a565378e8970190850707778))
+* refuse HomeKit writes while the plugin is stopping or stepping back ([ff621d5](https://github.com/tbaur/homebridge-pagerduty/commit/ff621d554d00c2f3a565378e8970190850707778))
+* resolve an incident when the answer to its page was lost ([#73](https://github.com/tbaur/homebridge-pagerduty/issues/73)) ([ff621d5](https://github.com/tbaur/homebridge-pagerduty/commit/ff621d554d00c2f3a565378e8970190850707778))
+* show No Response for a cached accessory that cannot be identified ([ff621d5](https://github.com/tbaur/homebridge-pagerduty/commit/ff621d554d00c2f3a565378e8970190850707778))
+* warn about a checkbox that is not true or false, such as dryRun ([ff621d5](https://github.com/tbaur/homebridge-pagerduty/commit/ff621d554d00c2f3a565378e8970190850707778))
+
 ## [2.3.1](https://github.com/tbaur/homebridge-pagerduty/compare/v2.3.0...v2.3.1) (2026-12-20)
 
 
