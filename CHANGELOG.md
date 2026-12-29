@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.3.3](https://github.com/tbaur/homebridge-pagerduty/compare/v2.3.2...v2.3.3) (2026-12-29)
+
+
+### Bug Fixes
+
+* do not take an older copy of the signal store for news when it is put back ([fa6d0ef](https://github.com/tbaur/homebridge-pagerduty/commit/fa6d0efcfe9dc380fcd0b62666779cd6c82b079b))
+* end the wait for a lost signal also on a host that restarts often ([fa6d0ef](https://github.com/tbaur/homebridge-pagerduty/commit/fa6d0efcfe9dc380fcd0b62666779cd6c82b079b))
+* keep a signal active when its store file is lost while its plugin's setting cannot be read ([fa6d0ef](https://github.com/tbaur/homebridge-pagerduty/commit/fa6d0efcfe9dc380fcd0b62666779cd6c82b079b))
+* open the delivery sensor on time when the clock is corrected ([fa6d0ef](https://github.com/tbaur/homebridge-pagerduty/commit/fa6d0efcfe9dc380fcd0b62666779cd6c82b079b))
+* run a timer for its full length when Homebridge restarts before the clock is corrected ([fa6d0ef](https://github.com/tbaur/homebridge-pagerduty/commit/fa6d0efcfe9dc380fcd0b62666779cd6c82b079b))
+* send a signal's page when the clock is behind after a power cut ([#75](https://github.com/tbaur/homebridge-pagerduty/issues/75)) ([fa6d0ef](https://github.com/tbaur/homebridge-pagerduty/commit/fa6d0efcfe9dc380fcd0b62666779cd6c82b079b))
+* stop holding a flapping alert for hours after the clock is corrected back ([fa6d0ef](https://github.com/tbaur/homebridge-pagerduty/commit/fa6d0efcfe9dc380fcd0b62666779cd6c82b079b))
+
 ## [2.3.2](https://github.com/tbaur/homebridge-pagerduty/compare/v2.3.1...v2.3.2) (2026-12-29)
 
 
