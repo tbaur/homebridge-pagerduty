@@ -403,23 +403,78 @@ describe('maintenance', () => {
     expect(second.api.actions).toEqual(['trigger homebridge/leak critical'])
   })
 
-  it.each<[string, Partial<ResolvedConfig>, () => boolean]>([
-    ['maintenance', {}, () => running.at(-1)?.isMaintenanceOn() === true],
-    ['a resolve timer', { alerts: [alert({ resolveAfterMinutes: 240 })] }, () => running.at(-1)?.isLevelOn('leak', 'critical') === true],
-  ])('ends %s within a minute of a clock that was corrected forward', async (_name, overrides, isStillOn) => {
-    // A board with no clock chip starts near the time it lost power, and is
-    // corrected once the network is up. A timer set before that is hours late.
-    const h = start(resolvedConfig(overrides))
-    h.controller.setMaintenance(true)
-    h.controller.setLevel('leak', 'critical', true)
-    await flush()
-    expect(isStillOn()).toBe(true)
+  // A board with no clock chip starts near the time it lost power, and is
+  // corrected once the network is up.
+  describe.each<[string, Partial<ResolvedConfig>, () => boolean]>([
+    ['maintenance', { maintenance: { switch: true, name: 'PagerDuty Maintenance', maxMinutes: 60 } }, () => running.at(-1)?.isMaintenanceOn() === true],
+    ['a resolve timer', { alerts: [alert({ resolveAfterMinutes: 60 })] }, () => running.at(-1)?.isLevelOn('leak', 'critical') === true],
+  ])('and a corrected clock: %s', (_name, overrides, isStillOn) => {
+    function startOn(): Harness {
+      const h = start(resolvedConfig(overrides))
+      h.controller.setMaintenance(true)
+      h.controller.setLevel('leak', 'critical', true)
+      return h
+    }
 
-    jest.setSystemTime(Date.now() + 10 * 60 * MINUTE)
+    it.each([['forward', 180], ['back', -180]])('lasts its full time when it was set before the clock went %s', async (_direction, minutes) => {
+      startOn()
+      jest.advanceTimersByTime(5_000)
+
+      jest.setSystemTime(Date.now() + minutes * MINUTE)
+      jest.advanceTimersByTime(59 * MINUTE)
+      await flush()
+      expect(isStillOn()).toBe(true)
+
+      jest.advanceTimersByTime(MINUTE)
+      await flush()
+      expect(isStillOn()).toBe(false)
+    })
+
+    it('lasts its full time across a restart right after the correction', async () => {
+      const first = startOn()
+      jest.advanceTimersByTime(5_000)
+      jest.setSystemTime(Date.now() + 180 * MINUTE)
+
+      await restart(first, resolvedConfig(overrides))
+      jest.advanceTimersByTime(59 * MINUTE)
+      expect(isStillOn()).toBe(true)
+
+      jest.advanceTimersByTime(MINUTE)
+      await flush()
+      expect(isStillOn()).toBe(false)
+    })
+
+    it('ends within a minute of the correction when an earlier run set it and its time has passed', async () => {
+      await startOn().controller.stop()
+      running = []
+      start(resolvedConfig(overrides))
+      jest.advanceTimersByTime(5_000)
+      expect(isStillOn()).toBe(true)
+
+      jest.setSystemTime(Date.now() + 180 * MINUTE)
+      jest.advanceTimersByTime(MINUTE)
+      await flush()
+
+      expect(isStillOn()).toBe(false)
+    })
+  })
+
+  it('does not move a timer that was set after the clock was corrected', async () => {
+    const config = resolvedConfig({ alerts: [alert({ resolveAfterMinutes: 60 }), alert({ id: 'smoke', resolveAfterMinutes: 60 })] })
+    const h = start(config)
+    h.controller.setLevel('leak', 'critical', true)
+    jest.advanceTimersByTime(5_000)
+    jest.setSystemTime(Date.now() + 180 * MINUTE)
+    h.controller.setLevel('smoke', 'critical', true)
+
+    jest.advanceTimersByTime(59 * MINUTE)
+    expect(h.controller.isLevelOn('leak', 'critical')).toBe(true)
+    expect(h.controller.isLevelOn('smoke', 'critical')).toBe(true)
+
     jest.advanceTimersByTime(MINUTE)
     await flush()
-
-    expect(isStillOn()).toBe(false)
+    expect(h.controller.isLevelOn('leak', 'critical')).toBe(false)
+    expect(h.controller.isLevelOn('smoke', 'critical')).toBe(false)
   })
 
   it('is ignored when the switch is not configured, and ended at start if it was left on', async () => {
@@ -862,6 +917,25 @@ describe('restarts', () => {
     expect(second.log.lines('warn')[0]).toContain('the integration key changed while 1 alert(s) were open: Zone One Leak.')
   })
 
+  it('names an alert that may be open on the old key, because the answer to its page was lost', async () => {
+    const config = resolvedConfig({ alerts: [alert(), alert({ id: 'smoke', name: 'Zone Two Smoke' })] })
+    const api = new FakeEventsApi().queue(accepted(), new ConnectionError('request timed out after 30000ms'))
+    const first = start(config, { api })
+    first.controller.setLevel('leak', 'critical', true)
+    await flush()
+    first.controller.setLevel('smoke', 'critical', true)
+    await flush()
+    first.controller.setLevel('smoke', 'critical', false)
+
+    const second = await restart(first, { ...config, routingKey: OTHER_ROUTING_KEY })
+
+    expect(second.log.lines('warn')).toEqual([
+      'the integration key changed while 1 alert(s) were open: Zone One Leak; 1 alert(s) may be open: Zone Two Smoke. '
+      + 'PagerDuty ignores a resolve sent on a different key, so resolve these in PagerDuty by hand. '
+      + 'Anything still active is being sent on the new key',
+    ])
+  })
+
   it('keeps its files in the plugin directory, and throws when the state file there cannot be read', () => {
     const controller = new AlertController({ config: resolvedConfig(), log: fakeLogger(), storageDir: dir, pluginVersion: '1' })
     mkdirSync(join(dir, 'homebridge-pagerduty', STATE_FILE), { recursive: true })
@@ -1278,7 +1352,7 @@ describe('the signal store', () => {
     const second = start(config, { api: first.api, createReader: scriptedReader([rows([], { store: fresh })]) })
     await flush()
     expect(second.api.actions).toEqual(opened)
-    expect(second.log.lines('info')).toContain('signal store: the file is new; 2 active signal(s) stay as they were until their plugins write them again')
+    expect(second.log.lines('info')).toContain('signal store: the file is new; 2 active signal(s) stay as they were while waiting for their plugins to write them again')
     // Saved at once: with only the new file on disk, a crash would turn them into a clear.
     expect(Object.values((await stateOnDisk(second)).rowsSeen).map((seen) => seen.unwritten)).toEqual([true, true])
     await second.controller.stop()
@@ -1303,6 +1377,145 @@ describe('the signal store', () => {
     jest.advanceTimersByTime(2_000)
     await flush()
     expect(third.api.actions.at(-1)).toBe('resolve homebridge/homebridge-example/door')
+  })
+
+  describe('after the store file was lost', () => {
+    const HOUR = 60 * MINUTE
+    const old = { ino: 1, bornAt: 100 }
+    const fresh = { ino: 2, bornAt: 200 }
+    const config = resolvedConfig({ alerts: [], signalPlugins: PLUGINS })
+    const window = row({ signal: 'window', active: false })
+    const doorCleared = 'signal store: homebridge-example has not written 1 active signal(s) again since the file was lost; '
+      + 'counting as cleared: homebridge-example/door'
+    const opened = 'trigger homebridge/homebridge-example/door warning'
+    const resolved = 'resolve homebridge/homebridge-example/door'
+
+    it('resolves a signal an hour after its plugin wrote others to the new file but not that one', async () => {
+      const h = start(config, {
+        createReader: scriptedReader([rows([row()], { store: old }), rows([], { store: fresh }), rows([window], { store: fresh })]),
+      })
+      await flush()
+      jest.advanceTimersByTime(4_000 + HOUR - 2_000)
+      await flush()
+      expect(h.api.actions).toEqual([opened])
+      expect(h.log.lines('warn')).toEqual([])
+
+      jest.advanceTimersByTime(2_000)
+      await flush()
+      expect(h.api.actions).toEqual([opened, resolved])
+      expect(h.log.lines('warn')).toEqual([doorCleared])
+      expect((await stateOnDisk(h)).rowsSeen['homebridge-example/door']).toEqual({
+        active: false, severity: 'warning', summary: 'Door open', changedAt: Date.now(),
+      })
+    })
+
+    it('resolves it after 12 hours when its plugin writes nothing, and pages again when the plugin does', async () => {
+      const script = [rows([row()], { store: old }), rows([], { store: fresh })]
+      const h = start(config, { createReader: scriptedReader(script) })
+      await flush()
+      jest.advanceTimersByTime(12 * HOUR)
+      await flush()
+      expect(h.api.actions).toEqual([opened])
+
+      jest.advanceTimersByTime(2_000)
+      await flush()
+      expect(h.api.actions).toEqual([opened, resolved])
+      expect(h.log.lines('warn')).toEqual([doorCleared])
+
+      script.push(rows([row()], { store: fresh }))
+      jest.advanceTimersByTime(2_000)
+      await flush()
+      expect(h.api.actions).toEqual([opened, resolved, opened])
+    })
+
+    it('gives the plugin the full time again after a restart, and is not misled by a corrected clock', async () => {
+      const first = start(config, {
+        createReader: scriptedReader([rows([row()], { store: old }), rows([window], { store: fresh })]),
+      })
+      jest.advanceTimersByTime(50 * MINUTE)
+      await flush()
+      await first.controller.stop()
+      running = []
+
+      const second = start(config, { api: first.api, createReader: scriptedReader([rows([window], { store: fresh })]) })
+      jest.setSystemTime(Date.now() + 3 * HOUR)
+      jest.advanceTimersByTime(50 * MINUTE)
+      await flush()
+      expect(second.api.actions).toEqual([opened])
+
+      jest.advanceTimersByTime(10 * MINUTE)
+      await flush()
+      expect(second.api.actions).toEqual([opened, resolved])
+    })
+
+    it('turns the signal\'s switch off with it', async () => {
+      const settings = signal({ signal: 'door', switch: true, switchName: 'Zone Two' })
+      const h = start(resolvedConfig({ alerts: [], signalPlugins: [allowedPlugin('homebridge-example', [settings])] }), {
+        createReader: scriptedReader([rows([row()], { store: old }), rows([window], { store: fresh })]),
+      })
+      const ref = { plugin: 'homebridge-example', signal: 'door' }
+      expect(h.controller.isSignalSwitchOn(ref)).toBe(true)
+
+      jest.advanceTimersByTime(HOUR + 2_000)
+      await flush()
+
+      expect(h.controller.isSignalSwitchOn(ref)).toBe(false)
+      expect(h.api.actions).toEqual([opened, resolved])
+    })
+
+    it('does not count a row as missing while the new file is only partly read, and starts no wait then', async () => {
+      const script = [rows([row()], { store: old }), rows([window], { store: fresh, complete: false })]
+      const h = start(config, { createReader: scriptedReader(script) })
+      jest.advanceTimersByTime(24 * HOUR)
+      await flush()
+      expect((await stateOnDisk(h)).rowsSeen['homebridge-example/door'].unwritten).toBeUndefined()
+      expect(h.api.actions).toEqual([opened])
+
+      // The first whole read has the row, so when it goes, it is a clear.
+      script.push(rows([row(), window], { store: fresh }), rows([window], { store: fresh }))
+      jest.advanceTimersByTime(4_000)
+      await flush()
+      expect(h.api.actions).toEqual([opened, resolved])
+    })
+
+    it('waits when the first whole read of the new file lacks the row, because it may never have been there', async () => {
+      const script = [rows([row()], { store: old }), rows([], { store: fresh, complete: false }), rows([window], { store: fresh })]
+      const h = start(config, { createReader: scriptedReader(script) })
+      jest.advanceTimersByTime(4_000)
+      await flush()
+      expect(h.api.actions).toEqual([opened])
+
+      jest.advanceTimersByTime(HOUR)
+      await flush()
+      expect(h.api.actions).toEqual([opened, resolved])
+    })
+  })
+
+  it('lets a signal follow its row once its switch is past the limit, so a page made by hand can end', async () => {
+    const switches = (names: string[]): ResolvedConfig => resolvedConfig({
+      alerts: [], signalPlugins: [allowedPlugin('homebridge-example', names.map((name) => signal({ signal: name, switch: true, switchName: name })))],
+    })
+    const names = Array.from({ length: 20 }, (_unused, index) => `s${index}`)
+    const quiet = row({ signal: 's19', active: false })
+    const first = start(switches(names), { createReader: scriptedReader([rows([quiet])]) })
+    first.controller.setSignalSwitch({ plugin: 'homebridge-example', signal: 's19' }, true)
+    await flush()
+    await first.controller.stop()
+    running = []
+    const opened = 'trigger homebridge/homebridge-example/s19 warning'
+    const resolved = 'resolve homebridge/homebridge-example/s19'
+    expect(first.api.actions).toEqual([opened])
+
+    const second = start(switches(['added', ...names]), {
+      api: first.api,
+      createReader: scriptedReader([rows([quiet]), rows([row({ signal: 's19', updatedAt: Date.now() })]), rows([quiet])]),
+    })
+    await flush()
+    expect(second.api.actions).toEqual([opened, resolved])
+
+    jest.advanceTimersByTime(4_000)
+    await flush()
+    expect(second.api.actions).toEqual([opened, resolved, opened, resolved])
   })
 
   it('names a signal that has been active for days at startup, in case its plugin is gone', async () => {

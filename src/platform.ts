@@ -20,7 +20,8 @@
  * signal switch when its box is unchecked, its signal is muted or its plugin is
  * no longer allowed. Whatever is held keeps its accessories: an alert, a signal
  * or the maintenance switch that could not be read, and a signal switch past
- * the cap.
+ * the cap. While anything is held, an accessory that no longer says what it is
+ * stays too, because it may be one of those.
  *
  * It also takes the storage directory's instance lock before it starts, so a
  * second copy of the plugin in another child bridge waits instead of sharing
@@ -56,7 +57,7 @@ import {
   readPluginVersion,
   UUID_PREFIX,
 } from './settings'
-import { isSwitchHeld } from './signals/config'
+import { isSwitchAccessoryKept, signalSwitchesPastCap } from './signals/config'
 import { signalRefKey } from './signals/schema'
 import { isAlertHeld } from './state/desired'
 import { InstanceLock, type LockHolder, type LockResult } from './state/instance-lock'
@@ -391,7 +392,7 @@ export class PagerDutyPlatform implements DynamicPlatformPlugin, AccessoryHost {
         continue
       }
       const context = parseAccessoryContext(accessory.context)
-      if (context !== undefined && isHeld(context, config)) {
+      if (context === undefined ? holdsAnything(config) : isHeld(context, config)) {
         this.keepUnavailable(accessory)
         continue
       }
@@ -594,7 +595,14 @@ function isHeld(context: AccessoryContext, config: ResolvedConfig): boolean {
   if (context.alertId !== undefined) {
     return isAlertHeld(config, context.alertId)
   }
-  return context.signal !== undefined && isSwitchHeld(config, signalRefKey(context.signal))
+  return context.signal !== undefined && isSwitchAccessoryKept(config, signalRefKey(context.signal))
+}
+
+/** True while {@link isHeld} could be true for some accessory. */
+function holdsAnything(config: ResolvedConfig): boolean {
+  const { all, plugins, switches } = config.heldSignals
+  return config.heldMaintenance || config.holdsUnlistedAlerts || all
+    || [config.heldAlertIds, plugins, switches.plugins, switches.signals, signalSwitchesPastCap(config)].some((held) => held.length > 0)
 }
 
 /** `parseAccessoryContext` guarantees the identity fields for its kind. */

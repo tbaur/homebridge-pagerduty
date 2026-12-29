@@ -20,7 +20,8 @@
  * signal switch when its box is unchecked, its signal is muted or its plugin is
  * no longer allowed. Whatever is held keeps its accessories: an alert, a signal
  * or the maintenance switch that could not be read, and a signal switch past
- * the cap.
+ * the cap. While anything is held, an accessory that no longer says what it is
+ * stays too, because it may be one of those.
  *
  * It also takes the storage directory's instance lock before it starts, so a
  * second copy of the plugin in another child bridge waits instead of sharing

@@ -762,7 +762,7 @@ function resolveSignalSwitches(config: ResolvedConfig, warnings?: string[]): Res
     const names = skipped.slice(0, MAX_LISTED_SKIPPED_SWITCHES).map(signalRefKey).join(', ')
     const rest = skipped.length - MAX_LISTED_SKIPPED_SWITCHES
     warnings?.push(`at most ${MAX_SIGNAL_SWITCHES} signal switches are created; skipped ${names}${rest > 0 ? ` and ${rest} more` : ''}. `
-      + 'A switch that one of them already had is kept, showing No Response, until fewer are checked')
+      + 'A switch that one of them already had is kept, showing No Response, until fewer are checked, and its signal follows the plugin')
   }
   return signalSwitches(config).map((signal) => ({
     kind: 'signal',

@@ -21,7 +21,8 @@
  * signal switch when its box is unchecked, its signal is muted or its plugin is
  * no longer allowed. Whatever is held keeps its accessories: an alert, a signal
  * or the maintenance switch that could not be read, and a signal switch past
- * the cap.
+ * the cap. While anything is held, an accessory that no longer says what it is
+ * stays too, because it may be one of those.
  *
  * It also takes the storage directory's instance lock before it starts, so a
  * second copy of the plugin in another child bridge waits instead of sharing
@@ -322,7 +323,7 @@ class PagerDutyPlatform {
                 continue;
             }
             const context = (0, utils_1.parseAccessoryContext)(accessory.context);
-            if (context !== undefined && isHeld(context, config)) {
+            if (context === undefined ? holdsAnything(config) : isHeld(context, config)) {
                 this.keepUnavailable(accessory);
                 continue;
             }
@@ -508,7 +509,13 @@ function isHeld(context, config) {
     if (context.alertId !== undefined) {
         return (0, desired_1.isAlertHeld)(config, context.alertId);
     }
-    return context.signal !== undefined && (0, config_1.isSwitchHeld)(config, (0, schema_1.signalRefKey)(context.signal));
+    return context.signal !== undefined && (0, config_1.isSwitchAccessoryKept)(config, (0, schema_1.signalRefKey)(context.signal));
+}
+/** True while {@link isHeld} could be true for some accessory. */
+function holdsAnything(config) {
+    const { all, plugins, switches } = config.heldSignals;
+    return config.heldMaintenance || config.holdsUnlistedAlerts || all
+        || [config.heldAlertIds, plugins, switches.plugins, switches.signals, (0, config_1.signalSwitchesPastCap)(config)].some((held) => held.length > 0);
 }
 /** `parseAccessoryContext` guarantees the identity fields for its kind. */
 function createHandler(init, context) {

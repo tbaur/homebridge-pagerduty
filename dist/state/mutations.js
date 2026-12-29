@@ -18,13 +18,17 @@ exports.expireResolveTimers = expireResolveTimers;
 exports.applyMaintenance = applyMaintenance;
 exports.cancelDisabledResolveTimers = cancelDisabledResolveTimers;
 exports.nextDeadline = nextDeadline;
+exports.shiftDeadlines = shiftDeadlines;
 exports.applyRows = applyRows;
+exports.pluginsWithUnwrittenRows = pluginsWithUnwrittenRows;
+exports.clearUnwrittenRows = clearUnwrittenRows;
 exports.applySignalSwitchWrite = applySignalSwitchWrite;
 exports.pruneLevels = pruneLevels;
 exports.pruneSignals = pruneSignals;
 exports.markMaybeOpen = markMaybeOpen;
 exports.applyKeyChange = applyKeyChange;
 const settings_1 = require("../settings");
+const config_1 = require("../signals/config");
 const schema_1 = require("../signals/schema");
 const model_1 = require("./model");
 const MINUTE_MS = 60_000;
@@ -126,6 +130,27 @@ function nextDeadline(state, alerts) {
     return deadlines.length > 0 ? Math.min(...deadlines) : undefined;
 }
 /**
+ * Move the deadlines that were set in this run by a correction of the clock,
+ * so each still lasts as long as it was meant to. A deadline from an earlier
+ * run was set by a clock that was right, so it stays. Returns true when any
+ * moved.
+ */
+function shiftDeadlines(state, own, byMs) {
+    let changed = false;
+    for (const id of own.alerts) {
+        const resolveAt = state.alerts[id]?.resolveAt ?? null;
+        if (resolveAt !== null) {
+            state.alerts[id] = { resolveAt: resolveAt + byMs };
+            changed = true;
+        }
+    }
+    if (own.maintenance && state.maintenance.until !== null) {
+        state.maintenance.until += byMs;
+        changed = true;
+    }
+    return changed;
+}
+/**
  * Fold a successful read of the signal store into state.
  *
  * A row changes only when `active` or `severity` changes; an `updated_at`
@@ -136,7 +161,8 @@ function nextDeadline(state, alerts) {
  * was read. A row that has gone counts as cleared, but only after a read that
  * is known to be complete, and only if it was in this store file before. When
  * the file was lost, its rows are gone without any condition having cleared,
- * so each keeps its last value until its plugin writes it again.
+ * so each keeps its last value until its plugin writes it again, or until
+ * {@link clearUnwrittenRows}.
  */
 function applyRows(state, update) {
     const result = { changed: [], dirty: false, timeOutOfRange: [] };
@@ -168,10 +194,10 @@ function applyRows(state, update) {
         result.changed.push(key);
         result.dirty = true;
     }
-    if (update.isNewStore === true) {
-        keepMissingRows(state, present, result);
-    }
     if (update.complete) {
+        if (update.isNewStore === true) {
+            keepMissingRows(state, update, present, result);
+        }
         clearMissingRows(state, update, present, result);
     }
     return result;
@@ -193,9 +219,9 @@ function changeTime(updatedAt, now) {
     return { at: updatedAt, outOfRange: false };
 }
 /** Mark each active row that the new store file does not have, so its absence is not read as a clear. */
-function keepMissingRows(state, present, result) {
+function keepMissingRows(state, update, present, result) {
     for (const [key, seen] of Object.entries(state.rowsSeen)) {
-        if (seen.active && !present.has(key)) {
+        if (seen.active && !present.has(key) && update.allowed.includes((0, config_1.pluginOf)(key))) {
             seen.unwritten = true;
             result.dirty = true;
         }
@@ -203,15 +229,35 @@ function keepMissingRows(state, present, result) {
 }
 function clearMissingRows(state, update, present, result) {
     for (const [key, seen] of Object.entries(state.rowsSeen)) {
-        const plugin = key.slice(0, key.lastIndexOf('/'));
-        if (present.has(key) || !seen.active || seen.unwritten === true || !update.allowed.includes(plugin)) {
+        if (present.has(key) || !seen.active || seen.unwritten === true || !update.allowed.includes((0, config_1.pluginOf)(key))) {
             continue;
         }
-        state.rowsSeen[key] = { ...seen, active: false, changedAt: update.now };
-        driveSwitch({ state, update, key, on: false, at: update.now });
+        clearRow(state, update, key, seen);
         result.changed.push(key);
         result.dirty = true;
     }
+}
+/** The plugins that have not written an active row again since the store file was lost. */
+function pluginsWithUnwrittenRows(state) {
+    return new Set(Object.entries(state.rowsSeen).filter(([, seen]) => seen.unwritten === true).map(([key]) => (0, config_1.pluginOf)(key)));
+}
+/**
+ * Stop waiting for a plugin to write its lost rows again, and count them as
+ * cleared. Returns them by `<plugin>/<signal>`.
+ */
+function clearUnwrittenRows(state, plugin, update) {
+    const cleared = [];
+    for (const [key, seen] of Object.entries(state.rowsSeen)) {
+        if (seen.unwritten === true && (0, config_1.pluginOf)(key) === plugin) {
+            clearRow(state, update, key, seen);
+            cleared.push(key);
+        }
+    }
+    return cleared;
+}
+function clearRow(state, update, key, seen) {
+    state.rowsSeen[key] = { active: false, severity: seen.severity, summary: seen.summary, changedAt: update.now };
+    driveSwitch({ state, update, key, on: false, at: update.now });
 }
 function driveSwitch(input) {
     if (!input.update.switches.has(input.key)) {
@@ -305,16 +351,18 @@ function markMaybeOpen(state, trigger, at) {
  * PagerDuty drops a resolve sent on a different key, so alerts opened on the
  * old key cannot be closed from here. Their records are cleared, and the
  * reconciler triggers whatever is still active on the new key. Returns the
- * delivered keys that were orphaned, for the warning.
+ * target keys that were orphaned, for the warning: those PagerDuty confirmed
+ * open, and those that only may be.
  */
 function applyKeyChange(state, fingerprint) {
+    const orphaned = { open: [], maybeOpen: [] };
     if (state.routingKeyFingerprint === fingerprint) {
-        return [];
+        return orphaned;
     }
-    const orphaned = state.routingKeyFingerprint === null
-        ? []
-        : Object.keys(state.delivered).filter((key) => (0, model_1.acceptedRecord)(state.delivered[key]) !== undefined);
     if (state.routingKeyFingerprint !== null) {
+        for (const [key, record] of Object.entries(state.delivered)) {
+            orphaned[(0, model_1.acceptedRecord)(record) === undefined ? 'maybeOpen' : 'open'].push(key);
+        }
         state.delivered = {};
     }
     state.rejected = {};

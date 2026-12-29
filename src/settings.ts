@@ -165,9 +165,17 @@ export const DEFERRED_SAVE_MS = 10_000
  * Longest the plugin waits before it looks at the clock again for a resolve
  * timer or the end of maintenance. Policy. A board with no clock chip starts
  * near the time it lost power and is corrected once the network is up, and a
- * single timer set before that would run hours late.
+ * single timer for a deadline from an earlier run would then run hours late.
  */
 export const DEADLINE_CHECK_MS = 60_000
+
+/**
+ * Smallest gap between the clock and the time that really passed that counts
+ * as a correction of the clock. Policy. Less than this does not matter to a
+ * timer of minutes, and moving a deadline writes the state file. A slow drift
+ * counts once it has added up to this.
+ */
+export const CLOCK_JUMP_MS = 1_000
 
 /** How often the delivery sensor is re-evaluated while anything is pending. */
 export const DELIVERY_HEALTH_TICK_MS = 5_000
@@ -230,6 +238,23 @@ export const SIGNAL_TIME_SKEW_MS = 60_000
  * active. A real problem is rarely left open for longer than this.
  */
 export const LONG_ACTIVE_SIGNAL_MS = 24 * 60 * 60 * 1_000
+
+/**
+ * After the store file was lost, how long an active signal is kept once its
+ * plugin has a row in the new file but not that signal. Policy. A plugin
+ * writes each signal when it learns its state, which can take several polls of
+ * a slow cloud service after a restart. After this, the signal counts as gone.
+ */
+export const LOST_SIGNAL_GRACE_MS = 60 * 60 * 1_000
+
+/**
+ * The same while its plugin has written nothing to the new file. Policy. That
+ * says much less, because a plugin may write only when something changes, so
+ * the wait is much longer. It still ends: a signal that stays active for good
+ * would also keep the next real one from paging. Shorter than a day, because
+ * the wait starts again with Homebridge, and some installs restart every night.
+ */
+export const LOST_SIGNAL_LIMIT_MS = 12 * 60 * 60 * 1_000
 
 /** Plugins shown under Plugin Signals and accepted in `signals`. */
 export const MAX_SIGNAL_PLUGINS = 20

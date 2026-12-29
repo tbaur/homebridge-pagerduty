@@ -31,7 +31,8 @@ export interface RowSeen {
     /**
      * The row is not in the current store file, because the file it was read from
      * was lost or replaced. Its plugin has not written it again yet, so its
-     * absence does not say that the condition cleared.
+     * absence does not say that the condition cleared. The controller stops
+     * waiting for the plugin after a while and then counts it as cleared.
      */
     unwritten?: true;
 }

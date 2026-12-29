@@ -64,6 +64,15 @@ export declare class AlertController {
     private readonly outageGapKeys;
     /** The target the request in flight noted as "may be open", if it was the one to note it. */
     private notedInFlight;
+    private readonly ownDeadlines;
+    /** The clock less the time this process has run, which changes when the clock is corrected. */
+    private clockOffset;
+    /**
+     * How long to wait for each plugin that has not written its active signals
+     * again since the store file was lost, in time this process has run. In
+     * memory only: a restart starts each plugin too, which then needs its time.
+     */
+    private readonly lostSignalWaits;
     private state;
     private plan;
     private fault;
@@ -147,6 +156,17 @@ export declare class AlertController {
      * and must not warn each time.
      */
     private noteDamping;
+    /**
+     * Notice a correction of the clock, and move the deadlines that were set
+     * before it in this run. A board with no clock chip starts hours behind, so
+     * without this a timer set before the correction would end at once, and
+     * resolve an alert whose condition is still there. Called before a deadline
+     * is checked or set, so a new one is never moved by an older correction.
+     *
+     * A host that was suspended can look the same. Its timers then count only the
+     * time awake, because a late resolve does less harm than an early one.
+     */
+    private followClock;
     private handleDeadlines;
     private scheduleDeadline;
     private updateFault;
@@ -179,9 +199,20 @@ export declare class AlertController {
     private applySignalRows;
     /**
      * Remember which file the rows come from. It is a new one when the file was
-     * deleted, or restored from a backup, since the last read.
+     * deleted, or restored from a backup, since the last read. It counts as new
+     * until it has been read whole: before that, a row it seems to lack may only
+     * be unread.
      */
     private noteStoreFile;
+    /**
+     * Decide how long to wait for each plugin whose active signals are not in a
+     * new store file. Deleting a row that a file never had leaves no trace in it,
+     * so without an end such a signal would stay active for good. The wait is
+     * short once the plugin has written something there, and long until then.
+     */
+    private waitForLostSignals;
+    /** Count signals as cleared once the wait for their plugin is over. Only after a poll that could read the store. */
+    private endLostSignals;
     /**
      * Name each signal that has been open for a long time. A row has no expiry,
      * so one whose plugin was removed while it was active never clears by itself,

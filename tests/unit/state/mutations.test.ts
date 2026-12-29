@@ -14,12 +14,14 @@ import {
   applyMaintenance,
   applyRows,
   cancelDisabledResolveTimers,
+  clearUnwrittenRows,
   expireResolveTimers,
   isAnyLevelOn,
   applySignalSwitchWrite,
   nextDeadline,
   pruneLevels,
   pruneSignals,
+  shiftDeadlines,
 } from '../../../src/state/mutations'
 import type { ResolvedAlert, SignalRow } from '../../../src/types'
 import { alert, leveledAlert } from '../../helpers/config'
@@ -137,6 +139,22 @@ describe('nextDeadline', () => {
     state.maintenance = { on: true, since: 0, until: 300 }
 
     expect(nextDeadline(state, [alert()])).toBe(300)
+  })
+})
+
+describe('shiftDeadlines', () => {
+  it('moves only the deadlines set in this run', () => {
+    const state = emptyState()
+    state.alerts = { leak: { resolveAt: 100 }, smoke: { resolveAt: 200 }, freezer: { resolveAt: null } }
+    state.maintenance = { on: true, since: 1, until: 300 }
+
+    expect(shiftDeadlines(state, { alerts: new Set(['leak', 'freezer', 'gone']), maintenance: false }, 50)).toBe(true)
+    expect(state.alerts).toEqual({ leak: { resolveAt: 150 }, smoke: { resolveAt: 200 }, freezer: { resolveAt: null } })
+    expect(state.maintenance.until).toBe(300)
+
+    expect(shiftDeadlines(state, { alerts: new Set(), maintenance: true }, -50)).toBe(true)
+    expect(state.maintenance.until).toBe(250)
+    expect(shiftDeadlines(state, { alerts: new Set(['freezer']), maintenance: false }, 50)).toBe(false)
   })
 })
 
@@ -264,6 +282,29 @@ describe('applyRows', () => {
     expect(read([], 5_000).changed).toEqual(['homebridge-example/door'])
   })
 
+  it('marks no row as missing from a new store file that was only partly read, or when its plugin is not read', () => {
+    const state = emptyState()
+    const read = (complete: boolean, allowed: string[]) => applyRows(state, { rows: [], complete, allowed, switches: NO_SWITCHES, now: 2_000, isNewStore: true })
+    applyRows(state, { rows: [row()], complete: true, allowed: ALLOWED, switches: NO_SWITCHES, now: 1_000 })
+
+    expect(read(false, ALLOWED)).toEqual({ changed: [], dirty: false, timeOutOfRange: [] })
+    expect(read(true, [])).toEqual({ changed: [], dirty: false, timeOutOfRange: [] })
+    expect(state.rowsSeen['homebridge-example/door']).toEqual({ active: true, severity: 'warning', summary: 'Door open', changedAt: 100 })
+  })
+
+  it('clears the rows a plugin never wrote to the new store file, with their switches, and no others', () => {
+    const switches = new Set(['homebridge-example/door'])
+    const state = emptyState()
+    applyRows(state, { rows: [row(), row({ signal: 'window' })], complete: true, allowed: ALLOWED, switches, now: 1_000 })
+    applyRows(state, { rows: [row({ signal: 'window' })], complete: true, allowed: ALLOWED, switches, now: 2_000, isNewStore: true })
+
+    expect(clearUnwrittenRows(state, 'homebridge-other', { switches, now: 3_000 })).toEqual([])
+    expect(clearUnwrittenRows(state, 'homebridge-example', { switches, now: 3_000 })).toEqual(['homebridge-example/door'])
+    expect(state.rowsSeen['homebridge-example/door']).toEqual({ active: false, severity: 'warning', summary: 'Door open', changedAt: 3_000 })
+    expect(state.rowsSeen['homebridge-example/window'].active).toBe(true)
+    expect(state.switches['homebridge-example/door']).toEqual({ on: false, changedAt: 3_000 })
+  })
+
   it('sets a signal switch from the row, in both directions, and leaves signals without one alone', () => {
     const switches = new Set(['homebridge-example/door'])
     const state = emptyState()
@@ -381,7 +422,7 @@ describe('applyKeyChange', () => {
   it('records the first fingerprint without orphaning anything', () => {
     const state = emptyState()
 
-    expect(applyKeyChange(state, 'a')).toEqual([])
+    expect(applyKeyChange(state, 'a')).toEqual({ open: [], maybeOpen: [] })
     expect(state.routingKeyFingerprint).toBe('a')
   })
 
@@ -390,7 +431,7 @@ describe('applyKeyChange', () => {
     applyKeyChange(state, 'a')
     state.delivered['alert:leak'] = { dedupKey: 'x', severity: 'info', openedAt: 1 }
 
-    expect(applyKeyChange(state, 'a')).toEqual([])
+    expect(applyKeyChange(state, 'a')).toEqual({ open: [], maybeOpen: [] })
     expect(state.delivered['alert:leak']).toBeDefined()
   })
 
@@ -400,19 +441,19 @@ describe('applyKeyChange', () => {
     state.delivered['alert:leak'] = { dedupKey: 'x', severity: 'info', openedAt: 1 }
     state.rejected['alert:leak'] = { desiredHash: 'h', at: 1, reason: 'r' }
 
-    expect(applyKeyChange(state, 'b')).toEqual(['alert:leak'])
+    expect(applyKeyChange(state, 'b')).toEqual({ open: ['alert:leak'], maybeOpen: [] })
     expect(state.delivered).toEqual({})
     expect(state.rejected).toEqual({})
     expect(state.routingKeyFingerprint).toBe('b')
   })
 
-  it('does not name a resolve still owed from a lost state file, because that alert was never confirmed open', () => {
+  it('names a resolve that is still owed apart, because that alert was never confirmed open', () => {
     const state = emptyState()
     applyKeyChange(state, 'a')
     state.delivered['alert:leak'] = { dedupKey: 'x', severity: 'critical', openedAt: 1 }
     state.delivered['alert:door'] = { dedupKey: 'y', severity: 'info', openedAt: 1, swept: true }
 
-    expect(applyKeyChange(state, 'b')).toEqual(['alert:leak'])
+    expect(applyKeyChange(state, 'b')).toEqual({ open: ['alert:leak'], maybeOpen: ['alert:door'] })
     expect(state.delivered).toEqual({})
   })
 })

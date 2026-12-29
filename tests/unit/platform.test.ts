@@ -407,6 +407,39 @@ describe('when configured', () => {
     await fake.shutdown()
   })
 
+  it.each<[string, Record<string, unknown>]>([
+    ['an alert', { alerts: [{ id: 'leak', name: 'Zone One Leak', summary: '', levels: [{ severity: 'critical' }] }] }],
+    ['an alert that cannot be identified', { alerts: [null] }],
+    ['the maintenance switch', { maintenance: { switch: 'true' } }],
+    ['every signal', { signals: 'x' }],
+    ['a plugin\'s signals', { signals: { 'homebridge-example': { allow: 'true' } } }],
+    ['a plugin\'s signal switches', { signals: { 'homebridge-example': { allow: true, signals: 'x' } } }],
+    ['one signal switch', { signals: { 'homebridge-example': { allow: true, signals: { door: { switch: 'yes' } } } } }],
+    ['a signal switch past the limit', {
+      signals: { 'homebridge-example': { allow: true, signals: Object.fromEntries(Array.from({ length: 21 }, (_unused, index) => [`s${index}`, { switch: true }])) } },
+    }],
+  ])('keeps an accessory whose context is damaged while %s is held, answering No Response', async (_name, overrides) => {
+    const damaged = new FakeAccessory('Freezer', 'uuid:other', { kind: 'alert', alertId: 7 })
+    damaged.addService(new FakeService('Switch', 'Freezer'))
+    const { fake } = create(config(overrides), [damaged])
+
+    fake.launch()
+
+    expect(fake.unregistered).toEqual([])
+    expect(() => onOf(damaged).read()).toThrow(FakeHapStatusError)
+    await fake.shutdown()
+  })
+
+  it('removes an accessory whose context is damaged when nothing is held', async () => {
+    const damaged = new FakeAccessory('Freezer', 'uuid:other', { kind: 'alert', alertId: 7 })
+    const { fake } = create(config(), [damaged])
+
+    fake.launch()
+
+    expect(fake.unregistered).toEqual([damaged])
+    await fake.shutdown()
+  })
+
   it('keeps the maintenance switch when its setting cannot be read, answering No Response', async () => {
     const held = cached('PagerDuty Maintenance', 'maintenance', { kind: 'maintenance' })
     const { fake, log } = create(config({ maintenance: { switch: 'true' } }), [held])

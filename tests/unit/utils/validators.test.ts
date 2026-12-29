@@ -669,7 +669,7 @@ describe('resolveAccessories', () => {
     expect(accessories.filter((entry) => entry.kind === 'signal')).toHaveLength(20)
     expect(warnings).toEqual([
       'at most 20 signal switches are created; skipped homebridge-example/s20, homebridge-example/s21. '
-      + 'A switch that one of them already had is kept, showing No Response, until fewer are checked',
+      + 'A switch that one of them already had is kept, showing No Response, until fewer are checked, and its signal follows the plugin',
     ])
   })
 
