@@ -17,9 +17,10 @@
  * itself and leaves cached accessories registered, so HomeKit shows No
  * Response instead of losing the rooms built on them. Only a usable config
  * unregisters anything: an alert switch when its alert `id` is removed, and a
- * signal switch when its box is unchecked, its signal is muted, its plugin is
- * no longer allowed, or it falls past the switch cap. A held alert or held
- * signal keeps its accessories.
+ * signal switch when its box is unchecked, its signal is muted or its plugin is
+ * no longer allowed. Whatever is held keeps its accessories: an alert, a signal
+ * or the maintenance switch that could not be read, and a signal switch past
+ * the cap.
  *
  * It also takes the storage directory's instance lock before it starts, so a
  * second copy of the plugin in another child bridge waits instead of sharing
@@ -91,9 +92,8 @@ export declare class PagerDutyPlatform implements DynamicPlatformPlugin, Accesso
     /**
      * Bring the registered accessory set in line with configuration.
      *
-     * Accessories of a held alert or a held signal are neither adopted nor
-     * removed: they stay registered and answer No Response until the entry is
-     * fixed.
+     * Held accessories are neither adopted nor removed: they stay registered and
+     * answer No Response until the entry is fixed.
      *
      * Returns which accessories were created and which were renamed, for the
      * startup report.
@@ -101,8 +101,8 @@ export declare class PagerDutyPlatform implements DynamicPlatformPlugin, Accesso
     private syncAccessories;
     /** Returns the previous name when the accessory had to be renamed. */
     private adopt;
-    /** Attach a handler to a cached accessory without touching its identity. */
-    private revive;
+    /** Make a cached accessory answer No Response, without touching its identity. */
+    private keepUnavailable;
     private attachHandler;
     /** Seeded from the identity key alone: alert id plus severity, never a name. */
     private uuidFor;
@@ -114,6 +114,11 @@ export declare class PagerDutyPlatform implements DynamicPlatformPlugin, Accesso
     isMaintenanceOn(): boolean;
     setMaintenance(on: boolean): void;
     isDeliveryFault(): boolean;
+    /**
+     * The running controller. While this instance stops or steps back there is
+     * none, and the switches still have their usual handlers for a moment.
+     */
+    private requireController;
     private gauges;
     private startDiagnostics;
     private stopDiagnostics;

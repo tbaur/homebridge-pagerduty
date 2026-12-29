@@ -52,6 +52,12 @@ export function formatStartupReport(input: StartupReportInput): string[] {
   for (const id of config.heldAlertIds) {
     lines.push(`Alert switch: ${id} held, as the warning above says; its switches show No Response`)
   }
+  if (config.holdsUnlistedAlerts) {
+    lines.push('Alerts missing from the list are held until the alerts entry is fixed; their switches show No Response')
+  }
+  if (config.heldMaintenance) {
+    lines.push('Maintenance switch held until its setting is fixed; it shows No Response')
+  }
   if (config.heldSignals.all) {
     lines.push('Plugin Signals held until the signals setting is fixed; nothing is sent or removed for any plugin')
   }

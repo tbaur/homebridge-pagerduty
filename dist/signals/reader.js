@@ -107,6 +107,7 @@ class SignalReader {
                 db,
                 dev: stats.dev,
                 ino: stats.ino,
+                store: storeFile(stats),
                 rows: this.prepareRows(db),
                 catalog: db.prepare('SELECT plugin, signal, severity, summary FROM signals WHERE plugin <> ? '
                     + `ORDER BY plugin, signal LIMIT ${settings_1.MAX_CATALOG_SCAN_ROWS}`),
@@ -158,7 +159,7 @@ class SignalReader {
             .filter((entry) => entry !== undefined)
             .slice(0, settings_1.MAX_CATALOG_ROWS);
         connection.lastDataVersion = version;
-        return { kind: 'rows', rows, complete: raw.length <= settings_1.MAX_SIGNAL_ROWS, catalog, invalidRows };
+        return { kind: 'rows', rows, complete: raw.length <= settings_1.MAX_SIGNAL_ROWS, catalog, invalidRows, store: connection.store };
     }
     /**
      * Owner-only on POSIX systems: the store's folder, the main file and
@@ -184,6 +185,11 @@ class SignalReader {
     }
 }
 exports.SignalReader = SignalReader;
+/** A creation time equal to the change time is what Node reports when the file system keeps none. */
+function storeFile(stats) {
+    const isKept = stats.birthtimeMs > 0 && stats.birthtimeMs !== stats.ctimeMs;
+    return { ino: stats.ino, bornAt: isKept ? stats.birthtimeMs : null };
+}
 function isBusy(error) {
     const message = error instanceof Error ? error.message : String(error);
     const code = error?.errcode;

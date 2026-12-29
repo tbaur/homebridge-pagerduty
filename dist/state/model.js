@@ -15,7 +15,9 @@
  * them. Restart, outage and maintenance then need no rules of their own.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.SIGNAL_TARGET_PREFIX = exports.STATE_VERSION = void 0;
+exports.SIGNAL_TARGET_PREFIX = exports.ALERT_TARGET_PREFIX = exports.LASTING_CAUSES = exports.STATE_VERSION = void 0;
+exports.isSameStoreFile = isSameStoreFile;
+exports.sweptRecord = sweptRecord;
 exports.acceptedRecord = acceptedRecord;
 exports.emptyState = emptyState;
 exports.isSignalSwitchOn = isSignalSwitchOn;
@@ -29,6 +31,22 @@ exports.heldTarget = heldTarget;
 const types_1 = require("../types");
 /** Bumped only for a change an older version cannot read. */
 exports.STATE_VERSION = 1;
+/** True unless the two are known to be different files. */
+function isSameStoreFile(a, b) {
+    return a.ino === b.ino && (a.bornAt === null || b.bornAt === null || a.bornAt === b.bornAt);
+}
+/** Why the delivery sensor is open, apart from a rejection, which has its own record. */
+exports.LASTING_CAUSES = ['store', 'stalled'];
+/**
+ * The placeholder for an alert that may be open.
+ *
+ * A release before 2.3.0 does not know `swept` and reads this as a delivery.
+ * The lowest severity and a summary that matches nothing make it send the page
+ * anyway, as a raise or a new title.
+ */
+function sweptRecord(dedupKey, at) {
+    return { dedupKey, severity: types_1.SEVERITIES[0], openedAt: at, summary: '', swept: true };
+}
 /** The record of what PagerDuty accepted, or undefined for none or for a sweep placeholder. */
 function acceptedRecord(record) {
     return record?.swept === true ? undefined : record;
@@ -55,9 +73,11 @@ function isSignalSwitchOn(state, refKey) {
 function levelKey(alertId, severity) {
     return `${alertId}:${severity}`;
 }
+/** What an alert's target key starts with, before its id. */
+exports.ALERT_TARGET_PREFIX = 'alert:';
 /** Target key for a configured alert. */
 function alertTargetKey(alertId) {
-    return `alert:${alertId}`;
+    return `${exports.ALERT_TARGET_PREFIX}${alertId}`;
 }
 /** What a signal's target key starts with, before `<plugin>/<signal>`. */
 exports.SIGNAL_TARGET_PREFIX = 'signal:';

@@ -8,7 +8,7 @@
  * has not allowed must never get settings back.
  */
 
-import { allowedPlugins, requestedSignalSwitches, signalSettings, signalSwitches } from '../../../src/signals/config'
+import { allowedPlugins, isSwitchHeld, noHeldSignals, requestedSignalSwitches, signalSettings, signalSwitches } from '../../../src/signals/config'
 import { allowedPlugin, signal } from '../../helpers/config'
 
 const config = {
@@ -43,5 +43,16 @@ describe('signal lookups', () => {
     expect(signalSwitches(config).map((entry) => entry.signal)).toEqual(['door'])
     expect(requestedSignalSwitches(many)).toHaveLength(25)
     expect(signalSwitches(many)).toHaveLength(20)
+  })
+
+  it('holds the switches past the cap, so one that already exists is not removed', () => {
+    const many = {
+      signalPlugins: [allowedPlugin('homebridge-example', Array.from({ length: 21 }, (_unused, index) => signal({ signal: `s${index}`, switch: true })))],
+      heldSignals: noHeldSignals(),
+    }
+
+    expect(isSwitchHeld(many, 'homebridge-example/s19')).toBe(false)
+    expect(isSwitchHeld(many, 'homebridge-example/s20')).toBe(true)
+    expect(isSwitchHeld(many, 'homebridge-example/unlisted')).toBe(false)
   })
 })

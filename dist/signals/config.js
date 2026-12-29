@@ -15,6 +15,7 @@ exports.allowedPlugins = allowedPlugins;
 exports.signalSettings = signalSettings;
 exports.requestedSignalSwitches = requestedSignalSwitches;
 exports.signalSwitches = signalSwitches;
+exports.signalSwitchesPastCap = signalSwitchesPastCap;
 const settings_1 = require("../settings");
 const schema_1 = require("./schema");
 /** Nothing held. */
@@ -35,11 +36,15 @@ function isSignalHeld(config, refKey) {
 /**
  * True when a signal's switch is kept as it was, by `<plugin>/<signal>`. Its
  * accessory stays, answering No Response, and a signal that had a switch keeps
- * following it. Every held signal's switch is held too.
+ * following it. Every held signal's switch is held too, and so is one past the
+ * cap: checking one more box must not remove a switch that already exists.
  */
 function isSwitchHeld(config, refKey) {
     const { switches } = config.heldSignals;
-    return isSignalHeld(config, refKey) || switches.signals.includes(refKey) || switches.plugins.includes(pluginOf(refKey));
+    return isSignalHeld(config, refKey)
+        || switches.signals.includes(refKey)
+        || switches.plugins.includes(pluginOf(refKey))
+        || signalSwitchesPastCap(config).some((signal) => (0, schema_1.signalRefKey)(signal) === refKey);
 }
 /** The plugins allowed to page. */
 function allowedPlugins(config) {
@@ -74,4 +79,8 @@ function requestedSignalSwitches(config) {
 /** The signals that get a switch: those that ask for one, up to the cap. */
 function signalSwitches(config) {
     return requestedSignalSwitches(config).slice(0, settings_1.MAX_SIGNAL_SWITCHES);
+}
+/** The signals that ask for a switch and get none, because of the cap. */
+function signalSwitchesPastCap(config) {
+    return requestedSignalSwitches(config).slice(settings_1.MAX_SIGNAL_SWITCHES);
 }

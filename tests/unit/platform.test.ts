@@ -20,7 +20,7 @@ import { AlertController } from '../../src/controller'
 import { postJson } from '../../src/delivery/http'
 import { PagerDutyPlatform } from '../../src/platform'
 import { InstanceLock } from '../../src/state/instance-lock'
-import { characteristics, FakeAccessory, FakeHapStatusError, fakeHap } from '../helpers/hap'
+import { characteristics, FakeAccessory, FakeHapStatusError, fakeHap, FakeService } from '../helpers/hap'
 import { FAKE_ROUTING_KEY } from '../helpers/secrets'
 import { accepted } from '../helpers/transport'
 
@@ -387,6 +387,67 @@ describe('when configured', () => {
     await fake.shutdown()
   })
 
+  it.each<[string, unknown]>([
+    ['an id that no longer fits', { id: 'Freezer', name: 'Freezer', summary: 's', levels: [{ severity: 'critical' }] }],
+    ['no id', { name: 'Freezer', summary: 's', levels: [{ severity: 'critical' }] }],
+    ['an entry that is not an object', null],
+    ['an id that another alert has', { id: 'leak', name: 'Freezer', summary: 's', levels: [{ severity: 'critical' }] }],
+  ])('keeps the switch of an alert that was damaged into %s, answering No Response', async (_name, entry) => {
+    const freezer = cached('Freezer', 'alert:freezer:critical', { kind: 'alert', alertId: 'freezer', severity: 'critical' })
+    const oldLevel = cached('Leak Info', 'alert:leak:info', { kind: 'alert', alertId: 'leak', severity: 'info' })
+    const alerts = [{ id: 'leak', name: 'Zone One Leak', summary: 'Water detected', levels: [{ severity: 'critical' }] }, entry]
+    const { fake } = create(config({ alerts }), [freezer, oldLevel])
+
+    fake.launch()
+
+    // A level that a readable alert no longer has is still a removal.
+    expect(fake.unregistered).toEqual([oldLevel])
+    expect(() => onOf(freezer).read()).toThrow(FakeHapStatusError)
+    await expect(onOf(freezer).write(true)).rejects.toThrow(FakeHapStatusError)
+    await fake.shutdown()
+  })
+
+  it('keeps the maintenance switch when its setting cannot be read, answering No Response', async () => {
+    const held = cached('PagerDuty Maintenance', 'maintenance', { kind: 'maintenance' })
+    const { fake, log } = create(config({ maintenance: { switch: 'true' } }), [held])
+
+    fake.launch()
+
+    expect(fake.unregistered).toEqual([])
+    expect(() => onOf(held).read()).toThrow(FakeHapStatusError)
+    expect(log.calls).toContain('warn maintenance.switch is not true or false; the maintenance switch is kept as it is until fixed')
+    await fake.shutdown()
+  })
+
+  it('keeps a signal switch that a new one pushed past the cap, answering No Response', async () => {
+    const names = ['added', ...Array.from({ length: 20 }, (_unused, index) => `s${index}`)]
+    const last = cached('S19', 'signal:homebridge-example/s19', { kind: 'signal', signal: { plugin: 'homebridge-example', signal: 's19' } })
+    const signals = { 'homebridge-example': { allow: true, signals: Object.fromEntries(names.map((name) => [name, { switch: true }])) } }
+    const { fake } = create(config({ signals }), [last])
+
+    fake.launch()
+
+    expect(fake.unregistered).toEqual([])
+    expect(() => onOf(last).read()).toThrow(FakeHapStatusError)
+    await fake.shutdown()
+  })
+
+  it('refuses reads and writes once it is stopping, rather than dropping a write and answering success', async () => {
+    const { fake } = create(config())
+    fake.launch()
+    const [leak, maintenance, delivery] = fake.registered
+    const contact = delivery.service('ContactSensor').getCharacteristic(characteristics.ContactSensorState)
+
+    const stopping = fake.shutdown()
+
+    await expect(onOf(leak).write(true)).rejects.toThrow(FakeHapStatusError)
+    await expect(onOf(maintenance).write(true)).rejects.toThrow(FakeHapStatusError)
+    expect(() => onOf(leak).read()).toThrow(FakeHapStatusError)
+    expect(() => contact.read()).toThrow(FakeHapStatusError)
+    await stopping
+    expect(post).not.toHaveBeenCalled()
+  })
+
   it('keeps a held signal\'s switch registered, answering No Response', async () => {
     const held = cached('Sump', 'signal:homebridge-example/sump-high', { kind: 'signal', signal: { plugin: 'homebridge-example', signal: 'sump-high' } })
     const signals = { 'homebridge-example': { allow: true, signals: { 'sump-high': { switch: 'yes' } } } }
@@ -446,6 +507,9 @@ describe('when configured', () => {
 
       writeFileSync(lockPath, JSON.stringify({ pid: process.ppid, heartbeatAt: Date.now() }))
       jest.advanceTimersByTime(30_000)
+      // Nobody runs from this moment, so a write now must not look accepted.
+      expect(() => onOf(leak).read()).toThrow(FakeHapStatusError)
+      await expect(onOf(leak).write(true)).rejects.toThrow(FakeHapStatusError)
       // Stepping back waits for the final state write.
       await waitFor(() => log.calls.some((line) => line.endsWith('cached accessory(ies) inactive')))
       expect(log.calls.filter((line) => line.startsWith('error'))).toEqual([
@@ -592,6 +656,20 @@ describe('when configured', () => {
     fake.launch()
 
     expect(broken.services).toEqual([])
+    await fake.shutdown()
+  })
+
+  it('answers No Response for a cached accessory whose context cannot be read, instead of storing writes', async () => {
+    const broken = new FakeAccessory('Mystery', 'uuid:other', { kind: 'thermostat' })
+    broken.addService(new FakeService('Switch', 'Mystery'))
+    broken.addService(new FakeService('ContactSensor', 'Mystery'))
+    const { fake } = create(config({ routingKey: undefined }), [broken])
+
+    fake.launch()
+
+    expect(() => onOf(broken).read()).toThrow(FakeHapStatusError)
+    await expect(onOf(broken).write(true)).rejects.toThrow(FakeHapStatusError)
+    expect(() => broken.service('ContactSensor').getCharacteristic(characteristics.ContactSensorState).read()).toThrow(FakeHapStatusError)
     await fake.shutdown()
   })
 

@@ -17,7 +17,9 @@
  * - **One bad alert.** An entry with a readable `id` but a bad field is
  *   *held*: its state and accessories stay exactly as they were and nothing is
  *   sent for it. Treating it as removed would resolve a live incident. A bad
- *   name never holds an alert; it is fixed instead, with a warning.
+ *   name never holds an alert; it is fixed instead, with a warning. When the
+ *   `id` itself is what broke, the entry could be any alert that is missing
+ *   from the list, so all of those are held.
  *
  * Nothing here ever puts the routing key into a message: not its length, not
  * a prefix, not "you typed ... ". Validation says whether it is usable.
@@ -72,23 +74,8 @@ function validateConfig(raw) {
     const region = validateRegion(config.region, warnings);
     const source = validateSource(config.source, errors, warnings);
     const { plugins: signalPlugins, held: heldSignals } = validateSignalPlugins(config.signals, warnings);
-    const { alerts, heldAlertIds } = validateAlerts(config.alerts, errors, warnings);
-    const maintenance = {
-        switch: config.maintenance?.switch === true,
-        name: validateAccessoryName({
-            value: config.maintenance?.name,
-            label: 'maintenance.name',
-            fallback: settings_1.DEFAULT_MAINTENANCE_NAME,
-            warnings,
-        }),
-        maxMinutes: clampInteger({
-            value: config.maintenance?.maxMinutes,
-            label: 'maintenance.maxMinutes',
-            range: [settings_1.MIN_MAINTENANCE_MAX_MINUTES, settings_1.MAX_MAINTENANCE_MAX_MINUTES],
-            fallback: settings_1.DEFAULT_MAINTENANCE_MAX_MINUTES,
-            warnings,
-        }),
-    };
+    const { alerts, heldAlertIds, holdsUnlistedAlerts } = validateAlerts(config.alerts, errors, warnings);
+    const { maintenance, heldMaintenance } = validateMaintenance(config.maintenance, warnings);
     const options = validateOptions(config.options, warnings);
     if (errors.length > 0 || key === undefined || source === undefined) {
         return { status: 'invalid', errors, warnings };
@@ -97,7 +84,50 @@ function validateConfig(raw) {
         status: 'ok',
         errors,
         warnings,
-        config: { routingKey: key.key, region, source, alerts, heldAlertIds, maintenance, signalPlugins, heldSignals, options },
+        config: {
+            routingKey: key.key,
+            region,
+            source,
+            alerts,
+            heldAlertIds,
+            holdsUnlistedAlerts,
+            maintenance,
+            heldMaintenance,
+            signalPlugins,
+            heldSignals,
+            options,
+        },
+    };
+}
+/**
+ * The maintenance switch's settings. When it cannot be read whether the switch
+ * is wanted, it is held: reading that as "no" would remove the switch with its
+ * automations and end maintenance that is on.
+ */
+function validateMaintenance(value, warnings) {
+    const settings = isPlainObject(value) ? value : {};
+    let heldMaintenance = false;
+    if (value !== undefined && value !== null && !isPlainObject(value)) {
+        warnings.push(`maintenance is not an object; the maintenance switch is ${SWITCH_KEPT}`);
+        heldMaintenance = true;
+    }
+    else if (!isBooleanOrUnset(settings.switch)) {
+        warnings.push(`maintenance.switch is not true or false; the maintenance switch is ${SWITCH_KEPT}`);
+        heldMaintenance = true;
+    }
+    return {
+        heldMaintenance,
+        maintenance: {
+            switch: settings.switch === true,
+            name: validateAccessoryName({ value: settings.name, label: 'maintenance.name', fallback: settings_1.DEFAULT_MAINTENANCE_NAME, warnings }),
+            maxMinutes: clampInteger({
+                value: settings.maxMinutes,
+                label: 'maintenance.maxMinutes',
+                range: [settings_1.MIN_MAINTENANCE_MAX_MINUTES, settings_1.MAX_MAINTENANCE_MAX_MINUTES],
+                fallback: settings_1.DEFAULT_MAINTENANCE_MAX_MINUTES,
+                warnings,
+            }),
+        },
     };
 }
 function validateRoutingKey(value, errors, warnings) {
@@ -297,24 +327,27 @@ function validateSeverityOverride(value, label, warnings) {
 function validateAlerts(value, errors, warnings) {
     const alerts = [];
     const heldAlertIds = [];
+    let holdsUnlistedAlerts = false;
     if (value === undefined || value === null) {
-        return { alerts, heldAlertIds };
+        return { alerts, heldAlertIds, holdsUnlistedAlerts };
     }
     if (!Array.isArray(value)) {
         errors.push('alerts must be a list');
-        return { alerts, heldAlertIds };
+        return { alerts, heldAlertIds, holdsUnlistedAlerts };
     }
     const seen = new Set();
     const overLimit = [];
-    value.forEach((entry, index) => {
+    for (const [index, entry] of value.entries()) {
         const outcome = validateAlert(entry, index, warnings);
         if (outcome.kind === 'skip') {
-            return;
+            holdsUnlistedAlerts = true;
+            continue;
         }
         const id = outcome.kind === 'ok' ? outcome.alert.id : outcome.id;
         if (seen.has(id)) {
             warnings.push(`alerts[${index}] repeats id ${id}; skipping the duplicate`);
-            return;
+            holdsUnlistedAlerts = true;
+            continue;
         }
         seen.add(id);
         if (outcome.kind === 'ok' && alerts.length < settings_1.MAX_ALERTS) {
@@ -328,12 +361,16 @@ function validateAlerts(value, errors, warnings) {
             }
             heldAlertIds.push(id);
         }
-    });
+    }
     if (overLimit.length > 0) {
         const names = overLimit.length === 1 ? overLimit[0] : `${overLimit.slice(0, -1).join(', ')} and ${overLimit.at(-1)}`;
         warnings.push(`at most ${settings_1.MAX_ALERTS} alerts page; ${names} ${overLimit.length === 1 ? 'is' : 'are'} held until the list is shorter (nothing is sent or removed)`);
     }
-    return { alerts, heldAlertIds };
+    if (holdsUnlistedAlerts) {
+        warnings.push('until the alerts entry above is fixed, every alert that is missing from the list is held, '
+            + 'because the entry may be one of them (nothing is sent or removed)');
+    }
+    return { alerts, heldAlertIds, holdsUnlistedAlerts };
 }
 function validateAlert(entry, index, warnings) {
     const label = `alerts[${index}]`;
@@ -352,6 +389,7 @@ function validateAlert(entry, index, warnings) {
     const summary = validateText({ value: alert.summary, field: 'summary', max: settings_1.MAX_SUMMARY_LENGTH, problems });
     const levels = validateLevels(alert.levels, name, problems);
     const resolveAfterMinutes = validateMinutes(alert.resolveAfterMinutes, problems);
+    const bypassMaintenance = booleanSetting({ value: alert.bypassMaintenance, label: `alert ${id}: bypassMaintenance`, fallback: false, warnings });
     if (summary === undefined || levels === undefined || problems.length > 0) {
         warnings.push(`alert ${id} is held until fixed (nothing is sent or removed): ${problems.join('; ')}`);
         return { kind: 'held', id };
@@ -364,7 +402,7 @@ function validateAlert(entry, index, warnings) {
             summary,
             levels,
             resolveAfterMinutes,
-            bypassMaintenance: alert.bypassMaintenance === true,
+            bypassMaintenance,
         },
     };
 }
@@ -523,17 +561,22 @@ function validateMinutes(value, problems) {
     return value;
 }
 function validateOptions(value, warnings) {
+    if (value !== undefined && value !== null && !isPlainObject(value)) {
+        warnings.push('options is not an object; using the defaults');
+    }
+    const options = isPlainObject(value) ? value : {};
+    const checkbox = (name, fallback) => (booleanSetting({ value: options[name], label: `options.${name}`, fallback, warnings }));
     return {
-        deliveryFaultSensor: value?.deliveryFaultSensor !== false,
+        deliveryFaultSensor: checkbox('deliveryFaultSensor', true),
         deliveryFaultSensorName: validateAccessoryName({
-            value: value?.deliveryFaultSensorName,
+            value: options.deliveryFaultSensorName,
             label: 'options.deliveryFaultSensorName',
             fallback: settings_1.DEFAULT_DELIVERY_SENSOR_NAME,
             warnings,
         }),
-        dryRun: value?.dryRun === true,
-        diagnosticsInterval: resolveDiagnosticsIntervalSec(value?.diagnosticsInterval, warnings),
-        structuredLogs: value?.structuredLogs === true,
+        dryRun: checkbox('dryRun', false),
+        diagnosticsInterval: resolveDiagnosticsIntervalSec(options.diagnosticsInterval, warnings),
+        structuredLogs: checkbox('structuredLogs', false),
     };
 }
 function clampInteger(input) {
@@ -609,11 +652,12 @@ function resolveAccessories(config, warnings) {
 }
 /** A switch for each signal that asks for one, from allowed plugins only, up to the cap. */
 function resolveSignalSwitches(config, warnings) {
-    const skipped = (0, config_1.requestedSignalSwitches)(config).slice(settings_1.MAX_SIGNAL_SWITCHES);
+    const skipped = (0, config_1.signalSwitchesPastCap)(config);
     if (skipped.length > 0) {
         const names = skipped.slice(0, MAX_LISTED_SKIPPED_SWITCHES).map(schema_1.signalRefKey).join(', ');
         const rest = skipped.length - MAX_LISTED_SKIPPED_SWITCHES;
-        warnings?.push(`at most ${settings_1.MAX_SIGNAL_SWITCHES} signal switches are created; skipped ${names}${rest > 0 ? ` and ${rest} more` : ''}`);
+        warnings?.push(`at most ${settings_1.MAX_SIGNAL_SWITCHES} signal switches are created; skipped ${names}${rest > 0 ? ` and ${rest} more` : ''}. `
+            + 'A switch that one of them already had is kept, showing No Response, until fewer are checked');
     }
     return (0, config_1.signalSwitches)(config).map((signal) => ({
         kind: 'signal',

@@ -37,6 +37,8 @@ export interface AccessoryHost {
     /** True when a page is not going out. */
     isDeliveryFault(): boolean;
 }
+/** The error that makes the Home app show No Response. A write handler has to throw it: HAP-NodeJS takes any return as success. */
+export declare function noResponse({ hap }: API): Error;
 /** What an accessory is handed when it is constructed. */
 export interface AccessoryInit {
     host: AccessoryHost;

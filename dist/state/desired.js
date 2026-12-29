@@ -13,6 +13,8 @@
  */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.computeDesired = computeDesired;
+exports.isAlertHeld = isAlertHeld;
+exports.allHeldAlertIds = allHeldAlertIds;
 const config_1 = require("../signals/config");
 const schema_1 = require("../signals/schema");
 const settings_1 = require("../settings");
@@ -23,7 +25,7 @@ function computeDesired(config, state) {
     for (const alert of config.alerts) {
         desired.set((0, model_1.alertTargetKey)(alert.id), alertTarget(alert, config.source, state));
     }
-    for (const id of config.heldAlertIds) {
+    for (const id of allHeldAlertIds(config, state)) {
         desired.set((0, model_1.alertTargetKey)(id), (0, model_1.heldTarget)((0, model_1.alertTargetKey)(id), id));
     }
     for (const refKey of signalRefKeys(config, state)) {
@@ -39,6 +41,27 @@ function computeDesired(config, state) {
         desired.set(key, (0, model_1.heldTarget)(key, refKey));
     }
     return desired;
+}
+/**
+ * True when an alert is held for an invalid entry, by its id: its own entry,
+ * or, while an entry cannot be identified, any alert that config does not list,
+ * because that entry may be this alert.
+ */
+function isAlertHeld(config, id) {
+    return config.heldAlertIds.includes(id)
+        || (config.holdsUnlistedAlerts && !config.alerts.some((alert) => alert.id === id));
+}
+/** Every held alert that config names, that state has a switch or timer for, or that may be open. */
+function allHeldAlertIds(config, state) {
+    const known = [
+        ...config.heldAlertIds,
+        ...Object.keys(state.alerts),
+        ...Object.keys(state.levels).map((key) => key.slice(0, key.lastIndexOf(':'))),
+        ...Object.keys(state.delivered)
+            .filter((key) => key.startsWith(model_1.ALERT_TARGET_PREFIX))
+            .map((key) => key.slice(model_1.ALERT_TARGET_PREFIX.length)),
+    ];
+    return new Set(known.filter((id) => isAlertHeld(config, id)));
 }
 /**
  * Every signal that state knows about and whose settings are held. Each gets a

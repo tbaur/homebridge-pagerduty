@@ -17,9 +17,10 @@
  * itself and leaves cached accessories registered, so HomeKit shows No
  * Response instead of losing the rooms built on them. Only a usable config
  * unregisters anything: an alert switch when its alert `id` is removed, and a
- * signal switch when its box is unchecked, its signal is muted, its plugin is
- * no longer allowed, or it falls past the switch cap. A held alert or held
- * signal keeps its accessories.
+ * signal switch when its box is unchecked, its signal is muted or its plugin is
+ * no longer allowed. Whatever is held keeps its accessories: an alert, a signal
+ * or the maintenance switch that could not be read, and a signal switch past
+ * the cap.
  *
  * It also takes the storage directory's instance lock before it starts, so a
  * second copy of the plugin in another child bridge waits instead of sharing
@@ -36,6 +37,8 @@ import {
   AlertSwitch,
   DeliverySensor,
   MaintenanceSwitch,
+  noResponse,
+  refuseUnidentified,
   SignalSwitch,
   type AccessoryHost,
   type AccessoryInit,
@@ -55,6 +58,7 @@ import {
 } from './settings'
 import { isSwitchHeld } from './signals/config'
 import { signalRefKey } from './signals/schema'
+import { isAlertHeld } from './state/desired'
 import { InstanceLock, type LockHolder, type LockResult } from './state/instance-lock'
 import type {
   AccessoryContext,
@@ -349,7 +353,10 @@ export class PagerDutyPlatform implements DynamicPlatformPlugin, AccessoryHost {
       handler.stop()
     }
     this.handlers.clear()
-    await this.controller?.stop()
+    // Cleared first, so a write that still arrives is refused, not dropped.
+    const controller = this.controller
+    this.controller = undefined
+    await controller?.stop()
     await this.schemaWriter?.flush()
     this.lock?.release()
   }
@@ -357,7 +364,7 @@ export class PagerDutyPlatform implements DynamicPlatformPlugin, AccessoryHost {
   /** Keep cached accessories registered, answering No Response. */
   private keepRestoredUnavailable(): void {
     for (const accessory of this.restored.values()) {
-      this.revive(accessory, true)
+      this.keepUnavailable(accessory)
     }
     if (this.restored.size > 0) {
       this.log.warn(`${this.restored.size} cached accessory(ies) inactive`)
@@ -367,9 +374,8 @@ export class PagerDutyPlatform implements DynamicPlatformPlugin, AccessoryHost {
   /**
    * Bring the registered accessory set in line with configuration.
    *
-   * Accessories of a held alert or a held signal are neither adopted nor
-   * removed: they stay registered and answer No Response until the entry is
-   * fixed.
+   * Held accessories are neither adopted nor removed: they stay registered and
+   * answer No Response until the entry is fixed.
    *
    * Returns which accessories were created and which were renamed, for the
    * startup report.
@@ -386,7 +392,7 @@ export class PagerDutyPlatform implements DynamicPlatformPlugin, AccessoryHost {
       }
       const context = parseAccessoryContext(accessory.context)
       if (context !== undefined && isHeld(context, config)) {
-        this.revive(accessory, true)
+        this.keepUnavailable(accessory)
         continue
       }
       this.log.info(`removing ${forLog(accessory.displayName)}`)
@@ -433,11 +439,13 @@ export class PagerDutyPlatform implements DynamicPlatformPlugin, AccessoryHost {
     return isRenamed ? oldName : undefined
   }
 
-  /** Attach a handler to a cached accessory without touching its identity. */
-  private revive(accessory: PlatformAccessory, unavailable: boolean): void {
+  /** Make a cached accessory answer No Response, without touching its identity. */
+  private keepUnavailable(accessory: PlatformAccessory): void {
     const context = parseAccessoryContext(accessory.context)
-    if (context !== undefined) {
-      this.attachHandler(accessory, context, unavailable)
+    if (context === undefined) {
+      refuseUnidentified(this, accessory)
+    } else {
+      this.attachHandler(accessory, context, true)
     }
   }
 
@@ -473,31 +481,42 @@ export class PagerDutyPlatform implements DynamicPlatformPlugin, AccessoryHost {
   // --- AccessoryHost --------------------------------------------------------------
 
   isLevelOn(alertId: string, severity: Severity): boolean {
-    return this.controller?.isLevelOn(alertId, severity) ?? false
+    return this.requireController().isLevelOn(alertId, severity)
   }
 
   setLevel(alertId: string, severity: Severity, on: boolean): void {
-    this.controller?.setLevel(alertId, severity, on)
+    this.requireController().setLevel(alertId, severity, on)
   }
 
   isSignalSwitchOn(signal: SignalRef): boolean {
-    return this.controller?.isSignalSwitchOn(signal) ?? false
+    return this.requireController().isSignalSwitchOn(signal)
   }
 
   setSignalSwitch(signal: SignalRef, on: boolean): void {
-    this.controller?.setSignalSwitch(signal, on)
+    this.requireController().setSignalSwitch(signal, on)
   }
 
   isMaintenanceOn(): boolean {
-    return this.controller?.isMaintenanceOn() ?? false
+    return this.requireController().isMaintenanceOn()
   }
 
   setMaintenance(on: boolean): void {
-    this.controller?.setMaintenance(on)
+    this.requireController().setMaintenance(on)
   }
 
   isDeliveryFault(): boolean {
-    return this.controller?.isDeliveryFault() ?? false
+    return this.requireController().isDeliveryFault()
+  }
+
+  /**
+   * The running controller. While this instance stops or steps back there is
+   * none, and the switches still have their usual handlers for a moment.
+   */
+  private requireController(): AlertController {
+    if (this.controller === undefined) {
+      throw noResponse(this.api)
+    }
+    return this.controller
   }
 
   // --- Diagnostics -----------------------------------------------------------------
@@ -567,10 +586,13 @@ function describeHolder(holder: LockHolder): string {
     : `pid ${holder.pid} on ${forLog(holder.host)}`
 }
 
-/** True for an accessory of a held alert or a held signal. */
+/** True for an accessory of something held: an alert, a signal or the maintenance switch. */
 function isHeld(context: AccessoryContext, config: ResolvedConfig): boolean {
+  if (context.kind === 'maintenance') {
+    return config.heldMaintenance
+  }
   if (context.alertId !== undefined) {
-    return config.heldAlertIds.includes(context.alertId)
+    return isAlertHeld(config, context.alertId)
   }
   return context.signal !== undefined && isSwitchHeld(config, signalRefKey(context.signal))
 }

@@ -28,6 +28,9 @@ export interface AccessoryHost {
   /** This plugin's version, published as FirmwareRevision. */
   readonly pluginVersion: string
 
+  // Every call below throws the No Response error while nothing is running to
+  // answer it, so a write is never dropped and reported as done.
+
   /** Whether a level switch is on. */
   isLevelOn(alertId: string, severity: Severity): boolean
   /** A HomeKit write to a level switch. Returns once desired state is updated. */
@@ -40,6 +43,11 @@ export interface AccessoryHost {
   setMaintenance(on: boolean): void
   /** True when a page is not going out. */
   isDeliveryFault(): boolean
+}
+
+/** The error that makes the Home app show No Response. A write handler has to throw it: HAP-NodeJS takes any return as success. */
+export function noResponse({ hap }: API): Error {
+  return new hap.HapStatusError(hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE)
 }
 
 /** What an accessory is handed when it is constructed. */

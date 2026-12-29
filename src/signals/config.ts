@@ -9,7 +9,7 @@
 
 import { MAX_SIGNAL_SWITCHES } from '../settings'
 import type { HeldSignals, ResolvedConfig, ResolvedSignal, SignalRef } from '../types'
-import { defaultSignalSwitchName } from './schema'
+import { defaultSignalSwitchName, signalRefKey } from './schema'
 
 type SignalConfig = Pick<ResolvedConfig, 'signalPlugins'>
 
@@ -34,11 +34,15 @@ export function isSignalHeld(config: Pick<ResolvedConfig, 'heldSignals'>, refKey
 /**
  * True when a signal's switch is kept as it was, by `<plugin>/<signal>`. Its
  * accessory stays, answering No Response, and a signal that had a switch keeps
- * following it. Every held signal's switch is held too.
+ * following it. Every held signal's switch is held too, and so is one past the
+ * cap: checking one more box must not remove a switch that already exists.
  */
-export function isSwitchHeld(config: Pick<ResolvedConfig, 'heldSignals'>, refKey: string): boolean {
+export function isSwitchHeld(config: Pick<ResolvedConfig, 'heldSignals' | 'signalPlugins'>, refKey: string): boolean {
   const { switches } = config.heldSignals
-  return isSignalHeld(config, refKey) || switches.signals.includes(refKey) || switches.plugins.includes(pluginOf(refKey))
+  return isSignalHeld(config, refKey)
+    || switches.signals.includes(refKey)
+    || switches.plugins.includes(pluginOf(refKey))
+    || signalSwitchesPastCap(config).some((signal) => signalRefKey(signal) === refKey)
 }
 
 /** The plugins allowed to page. */
@@ -77,4 +81,9 @@ export function requestedSignalSwitches(config: SignalConfig): ResolvedSignal[] 
 /** The signals that get a switch: those that ask for one, up to the cap. */
 export function signalSwitches(config: SignalConfig): ResolvedSignal[] {
   return requestedSignalSwitches(config).slice(0, MAX_SIGNAL_SWITCHES)
+}
+
+/** The signals that ask for a switch and get none, because of the cap. */
+export function signalSwitchesPastCap(config: SignalConfig): ResolvedSignal[] {
+  return requestedSignalSwitches(config).slice(MAX_SIGNAL_SWITCHES)
 }

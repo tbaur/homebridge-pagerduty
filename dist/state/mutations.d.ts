@@ -63,6 +63,8 @@ export interface RowsUpdate {
     /** Signals that have a switch, by `<plugin>/<signal>`. */
     switches: ReadonlySet<string>;
     now: number;
+    /** True when the store is not the file that `rowsSeen` was read from. */
+    isNewStore?: boolean;
 }
 /** Result of {@link applyRows}. */
 export interface RowsResult {
@@ -85,7 +87,9 @@ export interface RowsResult {
  * A changed row sets its signal's switch unless a person set the switch after
  * the row changed: the later change wins, by when it happened, not by when it
  * was read. A row that has gone counts as cleared, but only after a read that
- * is known to be complete.
+ * is known to be complete, and only if it was in this store file before. When
+ * the file was lost, its rows are gone without any condition having cleared,
+ * so each keeps its last value until its plugin writes it again.
  */
 export declare function applyRows(state: PersistedState, update: RowsUpdate): RowsResult;
 /** A person set a signal switch. Returns true when it changed. */
@@ -118,6 +122,18 @@ export declare function pruneSignals(state: PersistedState, keep: {
     switches: ReadonlySet<string>;
     held: (refKey: string) => boolean;
 }): boolean;
+/**
+ * Note that an alert may be open from now on, just before its trigger is sent.
+ *
+ * Without the note, a trigger that PagerDuty took but whose answer was lost
+ * leaves nothing to resolve when the alert closes, and the incident stays open.
+ * An existing record already owes that resolve, so it is left alone. Returns
+ * true when the note was written.
+ */
+export declare function markMaybeOpen(state: PersistedState, trigger: {
+    key: string;
+    dedupKey: string;
+}, at: number): boolean;
 /**
  * Handle a changed routing key.
  *

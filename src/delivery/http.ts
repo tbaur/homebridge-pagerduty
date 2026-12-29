@@ -51,8 +51,9 @@ export type JsonPost = (
 /**
  * POST a JSON body and read the response as text.
  *
- * Rejects with {@link ConnectionError} for anything that prevented an answer
- * and {@link ProtocolError} when the answer was too large. A non-2xx status
+ * Rejects with {@link ConnectionError} for anything that prevented an answer,
+ * marked `notSent` when no connection was made, and {@link ProtocolError} when
+ * the answer was too large. A non-2xx status
  * is returned, not thrown: PagerDuty's `400` body explains what was wrong.
  *
  * Redirects are not followed. PagerDuty does not issue them, and following one
@@ -65,11 +66,13 @@ export const postJson: JsonPost = (url, body, options) => {
 
   return new Promise<HttpResponse>((resolve, reject) => {
     if (signal?.aborted === true) {
-      reject(new ConnectionError('request aborted before it started'))
+      reject(new ConnectionError('request aborted before it started', { notSent: true }))
       return
     }
 
     let settled = false
+    // The body goes out only once the connection is ready, TLS included.
+    let isConnected = false
     let onAbort: (() => void) | undefined
     // Held in a container because `cleanup` closes over it before the timer
     // that fills it in can be created.
@@ -147,10 +150,11 @@ export const postJson: JsonPost = (url, body, options) => {
     // socket is already connected, so a host that blackholes the SYN would sit
     // on the total deadline instead of failing in seconds.
     timers.connect = setTimeout(() => {
-      fail(new ConnectionError(`connect timed out after ${connectTimeoutMs}ms`))
+      fail(new ConnectionError(`connect timed out after ${connectTimeoutMs}ms`, { notSent: true }))
     }, connectTimeoutMs)
     request.on('socket', (socket) => {
       const onReady = (): void => {
+        isConnected = true
         if (timers.connect !== undefined) {
           clearTimeout(timers.connect)
           timers.connect = undefined
@@ -174,18 +178,18 @@ export const postJson: JsonPost = (url, body, options) => {
     request.on('error', (error) => {
       // Deliberately generic. Node puts the request URL into some socket
       // errors, and nothing from this layer quotes a URL.
-      fail(new ConnectionError('request failed', { cause: error }))
+      fail(new ConnectionError('request failed', { cause: error, notSent: !isConnected }))
     })
 
     // Referenced on purpose, and always cleared in `cleanup`: a caller is
     // awaiting this request, so the process must not be free to exit under it.
     timers.total = setTimeout(() => {
-      fail(new ConnectionError(`request timed out after ${totalTimeoutMs}ms`))
+      fail(new ConnectionError(`request timed out after ${totalTimeoutMs}ms`, { notSent: !isConnected }))
     }, totalTimeoutMs)
 
     if (signal !== undefined) {
       onAbort = (): void => {
-        fail(new ConnectionError('request aborted'))
+        fail(new ConnectionError('request aborted', { notSent: !isConnected }))
       }
       signal.addEventListener('abort', onAbort, { once: true })
     }

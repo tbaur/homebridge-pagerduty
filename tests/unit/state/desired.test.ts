@@ -55,6 +55,21 @@ describe('computeDesired', () => {
     expect(desired.get('alert:broken')!.held).toBe(true)
   })
 
+  it('holds an open alert that config no longer lists while one of its entries cannot be identified', () => {
+    const state = stateWith({
+      delivered: {
+        'alert:leak': { dedupKey: 'homebridge/leak', severity: 'critical', openedAt: 1 },
+        'alert:smoke': { dedupKey: 'homebridge/smoke', severity: 'critical', openedAt: 1 },
+      },
+    })
+
+    const desired = computeDesired(resolvedConfig({ holdsUnlistedAlerts: true }), state)
+
+    expect(desired.get('alert:smoke')?.held).toBe(true)
+    expect(desired.get('alert:leak')?.held).toBe(false)
+    expect(computeDesired(resolvedConfig(), state).has('alert:smoke')).toBe(false)
+  })
+
   it('holds every signal state knows about when its settings could not be read', () => {
     const state = stateWith({
       rowsSeen: { 'homebridge-example/door': { active: true, severity: 'warning', summary: 'Door open', changedAt: 3 } },

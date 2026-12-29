@@ -81,6 +81,8 @@ describe('validateConfig: platform fields', () => {
       source: 'homebridge',
       alerts: [],
       heldAlertIds: [],
+      holdsUnlistedAlerts: false,
+      heldMaintenance: false,
       maintenance: { switch: false, name: 'PagerDuty Maintenance', maxMinutes: 240 },
       signalPlugins: [],
       heldSignals: { all: false, plugins: [], switches: { plugins: [], signals: [] } },
@@ -127,6 +129,40 @@ describe('validateConfig: platform fields', () => {
     expect(ok(base({ maintenance: { maxMinutes: 99_999 } })).maintenance.maxMinutes).toBe(10_080)
     expect(validateConfig(base({ maintenance: { maxMinutes: 'long' } })).warnings)
       .toEqual(['maintenance.maxMinutes is not a number; using 240'])
+  })
+
+  it.each([[{ switch: 'true' }], [{ switch: 1 }], ['on'], [[]]])('holds the maintenance switch when %j cannot be read, because removing it takes its automations', (maintenance) => {
+    const result = validateConfig(base({ maintenance }))
+
+    expect(result.status).toBe('ok')
+    expect(result.config?.heldMaintenance).toBe(true)
+    expect(result.config?.maintenance.switch).toBe(false)
+    expect(result.warnings).toHaveLength(1)
+    expect(result.warnings[0]).toMatch(/^maintenance(\.switch)? is not (true or false|an object); the maintenance switch is kept as it is until fixed$/)
+  })
+
+  it.each([[undefined], [null], [{ switch: null }], [{ switch: false }]])('reads maintenance %j as turned off, not held', (maintenance) => {
+    const result = validateConfig(base({ maintenance }))
+
+    expect(result.config?.heldMaintenance).toBe(false)
+    expect(result.warnings).toEqual([])
+  })
+
+  it('names each checkbox that is not true or false, because reading "true" as off sends real pages', () => {
+    const result = validateConfig(base({
+      options: { dryRun: 'true', structuredLogs: 1, deliveryFaultSensor: 'false' },
+      alerts: [{ id: 'leak', name: 'Leak', summary: 'Water detected', levels: [{ severity: 'critical' }], bypassMaintenance: 'true' }],
+    }))
+
+    expect(result.config?.options).toEqual(expect.objectContaining({ dryRun: false, structuredLogs: false, deliveryFaultSensor: true }))
+    expect(result.config?.alerts[0].bypassMaintenance).toBe(false)
+    expect(result.warnings).toEqual([
+      'alert leak: bypassMaintenance is not true or false; using false',
+      'options.deliveryFaultSensor is not true or false; using true',
+      'options.dryRun is not true or false; using false',
+      'options.structuredLogs is not true or false; using false',
+    ])
+    expect(validateConfig(base({ options: 'dryRun' })).warnings).toEqual(['options is not an object; using the defaults'])
   })
 
   it('reads options', () => {
@@ -369,12 +405,14 @@ describe('validateConfig: alerts', () => {
     ])
   })
 
-  it('skips an entry with no usable id, and a non-object', () => {
+  it('skips an entry with no usable id, and a non-object, and holds the alerts they may have been', () => {
     const result = validateConfig(base({ alerts: [{ id: 'Bad Id', name: 'x' }, 'leak', null] }))
 
     expect(result.config?.alerts).toEqual([])
     expect(result.config?.heldAlertIds).toEqual([])
-    expect(result.warnings).toHaveLength(3)
+    expect(result.config?.holdsUnlistedAlerts).toBe(true)
+    expect(result.warnings).toHaveLength(4)
+    expect(result.warnings.at(-1)).toBe('until the alerts entry above is fixed, every alert that is missing from the list is held, because the entry may be one of them (nothing is sent or removed)')
   })
 
   it('skips a duplicate id, keeping the first', () => {
@@ -386,7 +424,12 @@ describe('validateConfig: alerts', () => {
     }))
 
     expect(result.config?.alerts.map((entry) => entry.name)).toEqual(['First'])
-    expect(result.warnings).toEqual(['alerts[1] repeats id leak; skipping the duplicate'])
+    // The second entry may be another alert whose id was mistyped.
+    expect(result.config?.holdsUnlistedAlerts).toBe(true)
+    expect(result.warnings).toEqual([
+      'alerts[1] repeats id leak; skipping the duplicate',
+      expect.stringMatching(/^until the alerts entry above is fixed, /),
+    ])
   })
 
   it.each<[string, Record<string, unknown>, string]>([
@@ -624,7 +667,10 @@ describe('resolveAccessories', () => {
     const accessories = resolveAccessories(resolvedConfig({ signalPlugins: [allowedPlugin('homebridge-example', signals)] }), warnings)
 
     expect(accessories.filter((entry) => entry.kind === 'signal')).toHaveLength(20)
-    expect(warnings).toEqual(['at most 20 signal switches are created; skipped homebridge-example/s20, homebridge-example/s21'])
+    expect(warnings).toEqual([
+      'at most 20 signal switches are created; skipped homebridge-example/s20, homebridge-example/s21. '
+      + 'A switch that one of them already had is kept, showing No Response, until fewer are checked',
+    ])
   })
 
   it('names at most five skipped signal switches', () => {
@@ -633,7 +679,7 @@ describe('resolveAccessories', () => {
 
     resolveAccessories(resolvedConfig({ signalPlugins: [allowedPlugin('homebridge-example', signals)] }), warnings)
 
-    expect(warnings[0]).toMatch(/skipped homebridge-example\/s20, .*homebridge-example\/s24 and 2 more$/)
+    expect(warnings[0]).toMatch(/skipped homebridge-example\/s20, .*homebridge-example\/s24 and 2 more\. /)
   })
 })
 

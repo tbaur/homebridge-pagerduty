@@ -11,6 +11,7 @@
 import {
   alertDedupKey,
   alertTargetKey,
+  isSameStoreFile,
   levelKey,
   maxSeverity,
   signalDedupKey,
@@ -32,6 +33,16 @@ describe('keys', () => {
     const key = signalDedupKey('s'.repeat(32), { plugin: 'p'.repeat(128), signal: 'x'.repeat(64) })
 
     expect(key.length).toBeLessThanOrEqual(255)
+  })
+})
+
+describe('isSameStoreFile', () => {
+  it('tells a file created again under the same inode number apart, unless the file system keeps no creation time', () => {
+    expect(isSameStoreFile({ ino: 1, bornAt: 5 }, { ino: 1, bornAt: 5 })).toBe(true)
+    expect(isSameStoreFile({ ino: 1, bornAt: 5 }, { ino: 1, bornAt: 6 })).toBe(false)
+    expect(isSameStoreFile({ ino: 1, bornAt: null }, { ino: 1, bornAt: 6 })).toBe(true)
+    expect(isSameStoreFile({ ino: 1, bornAt: 5 }, { ino: 1, bornAt: null })).toBe(true)
+    expect(isSameStoreFile({ ino: 1, bornAt: null }, { ino: 2, bornAt: null })).toBe(false)
   })
 })
 

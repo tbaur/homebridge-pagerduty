@@ -451,6 +451,9 @@ describe('parseState', () => {
     ['a delivered record marked swept with something other than true', (state) => {
       state.delivered = { x: { dedupKey: 'k', severity: 'info', openedAt: 1, swept: 'yes' } }
     }],
+    ['a row marked unwritten with something other than true', (state) => {
+      state.rowsSeen = { x: { active: true, severity: 'info', summary: 's', changedAt: 1, unwritten: 'yes' } }
+    }],
     ['a bad rejected record', (state) => { state.rejected = { x: { desiredHash: 'h', at: 1 } } }],
     ['an array where a record belongs', (state) => { state.levels = [] }],
   ])('rejects the whole file for %s', (_name, damage) => {
@@ -465,6 +468,16 @@ describe('parseState', () => {
     delete state.switches
 
     expect(parseState(JSON.stringify(state))).toEqual({ ...populated(), switches: {} })
+  })
+
+  it('reads the store file and the sensor\'s causes, and drops either one alone when it is damaged', () => {
+    const extra = { signalStore: { ino: 7, bornAt: null }, faultCauses: ['stalled', 'store'] }
+    expect(parseState(JSON.stringify({ ...populated(), ...extra }))).toEqual({ ...populated(), ...extra })
+
+    // Neither says what is open in PagerDuty, so neither is worth the resolve sweep.
+    for (const damage of [{ signalStore: 5 }, { signalStore: { ino: 'x', bornAt: 1 } }, { faultCauses: 'stalled' }, { faultCauses: ['unknown'] }]) {
+      expect(parseState(JSON.stringify({ ...populated(), ...damage }))).toEqual(populated())
+    }
   })
 
   it('rejects something that is not JSON or not an object', () => {

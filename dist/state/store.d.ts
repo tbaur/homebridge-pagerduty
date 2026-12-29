@@ -122,6 +122,7 @@ export declare class StateStore {
  *
  * One malformed record makes the whole file corrupt. Dropping just that record
  * would quietly forget an open alert; treating the file as corrupt instead
- * triggers the resolve sweep, which is safe.
+ * triggers the resolve sweep, which is safe. The two fields that say nothing
+ * about an alert are dropped on their own instead.
  */
 export declare function parseState(raw: string): PersistedState | undefined;

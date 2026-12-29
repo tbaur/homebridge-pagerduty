@@ -79,7 +79,7 @@ describe('SignalReader', () => {
     const subject = reader()
     subject.create()
 
-    expect(rowsOf(subject.poll())).toEqual({ kind: 'rows', rows: [], complete: true, catalog: [], invalidRows: 0 })
+    expect(rowsOf(subject.poll())).toEqual(expect.objectContaining({ kind: 'rows', rows: [], complete: true, catalog: [], invalidRows: 0 }))
     if (process.platform !== 'win32') {
       expect(statSync(path).mode & 0o777).toBe(0o600)
     }
@@ -174,7 +174,8 @@ describe('SignalReader', () => {
     const subject = reader()
     subject.create()
     write([{ signal: 'old', active: 1 }])
-    subject.poll()
+    const before = rowsOf(subject.poll()).store
+    expect(before?.ino).toBe(statSync(path).ino)
 
     unlinkSync(path)
     for (const suffix of ['-wal', '-shm']) {
@@ -182,7 +183,10 @@ describe('SignalReader', () => {
     }
     write([{ signal: 'new', active: 1 }])
 
-    expect(rowsOf(subject.poll()).rows.map((row) => row.signal)).toEqual(['new'])
+    const after = rowsOf(subject.poll())
+    expect(after.rows.map((row) => row.signal)).toEqual(['new'])
+    // The old connection still holds the deleted file, so the new one cannot reuse its number.
+    expect(after.store).not.toEqual(before)
   })
 
   it('says a read of exactly the cap is complete', () => {

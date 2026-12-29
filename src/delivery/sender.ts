@@ -25,7 +25,7 @@ import {
 } from '../settings'
 import type { Action } from '../state/reconcile'
 import type { PluginLogger } from '../types'
-import { describeError } from '../utils/errors'
+import { ConnectionError, describeError } from '../utils/errors'
 import { forLog } from '../utils/redact'
 import { parseRetryAfterMs } from '../utils/retry-after'
 import { backoffDelayMs, interruptibleSleep, type InterruptibleSleep } from '../utils/timing'
@@ -42,6 +42,12 @@ export interface SenderDeps {
   onDelivered: (action: Action) => void
   /** PagerDuty refused this action with a `4xx`. */
   onRejected: (action: Action, reason: string) => void
+  /**
+   * This attempt failed, and PagerDuty certainly did not take the event. Not
+   * called when only the answer was lost, or after a server error: then the
+   * event may have been taken.
+   */
+  onNotAccepted: (action: Action) => void
   /** Of these target keys, how many opened and closed again unsent. */
   countSuperseded: (keys: ReadonlySet<string>) => number
   /** One request finished, for diagnostics. */
@@ -172,6 +178,9 @@ export class Sender {
         return 0
       }
       this.deps.onRequest?.(this.now() - started, false)
+      if (error instanceof ConnectionError && error.notSent) {
+        this.deps.onNotAccepted(action)
+      }
       return this.failed(action, { detail: describeError(error), backoff: 'fast' })
     }
     const outcome = classifyStatus(response.status)
@@ -188,6 +197,7 @@ export class Sender {
         return 0
       case 'rateLimited':
       case 'refused':
+        this.deps.onNotAccepted(action)
         return this.failed(action, {
           detail: `HTTP ${response.status}`,
           backoff: outcome,

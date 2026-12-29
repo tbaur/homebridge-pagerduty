@@ -161,6 +161,14 @@ export const STATE_WRITE_RETRY_MS = 30_000
  */
 export const DEFERRED_SAVE_MS = 10_000
 
+/**
+ * Longest the plugin waits before it looks at the clock again for a resolve
+ * timer or the end of maintenance. Policy. A board with no clock chip starts
+ * near the time it lost power and is corrected once the network is up, and a
+ * single timer set before that would run hours late.
+ */
+export const DEADLINE_CHECK_MS = 60_000
+
 /** How often the delivery sensor is re-evaluated while anything is pending. */
 export const DELIVERY_HEALTH_TICK_MS = 5_000
 
@@ -215,6 +223,13 @@ export const MAX_SIGNAL_TIME_AGE_MS = 365 * 24 * 60 * 60 * 1_000
  * keeps ordinary clock jitter out of the log.
  */
 export const SIGNAL_TIME_SKEW_MS = 60_000
+
+/**
+ * How long a signal has been active before startup names it. Policy. Rows have
+ * no expiry, so a signal whose plugin was removed while it was active stays
+ * active. A real problem is rarely left open for longer than this.
+ */
+export const LONG_ACTIVE_SIGNAL_MS = 24 * 60 * 60 * 1_000
 
 /** Plugins shown under Plugin Signals and accepted in `signals`. */
 export const MAX_SIGNAL_PLUGINS = 20

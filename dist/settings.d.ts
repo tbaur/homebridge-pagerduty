@@ -124,6 +124,13 @@ export declare const STATE_WRITE_RETRY_MS = 30000;
  * from the store again, and any page or resolve still writes at once.
  */
 export declare const DEFERRED_SAVE_MS = 10000;
+/**
+ * Longest the plugin waits before it looks at the clock again for a resolve
+ * timer or the end of maintenance. Policy. A board with no clock chip starts
+ * near the time it lost power and is corrected once the network is up, and a
+ * single timer set before that would run hours late.
+ */
+export declare const DEADLINE_CHECK_MS = 60000;
 /** How often the delivery sensor is re-evaluated while anything is pending. */
 export declare const DELIVERY_HEALTH_TICK_MS = 5000;
 /**
@@ -169,6 +176,12 @@ export declare const MAX_SIGNAL_TIME_AGE_MS: number;
  * keeps ordinary clock jitter out of the log.
  */
 export declare const SIGNAL_TIME_SKEW_MS = 60000;
+/**
+ * How long a signal has been active before startup names it. Policy. Rows have
+ * no expiry, so a signal whose plugin was removed while it was active stays
+ * active. A real problem is rarely left open for longer than this.
+ */
+export declare const LONG_ACTIVE_SIGNAL_MS: number;
 /** Plugins shown under Plugin Signals and accepted in `signals`. */
 export declare const MAX_SIGNAL_PLUGINS = 20;
 /** Signals per plugin shown under Plugin Signals and accepted in `signals`. */

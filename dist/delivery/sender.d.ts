@@ -29,6 +29,12 @@ export interface SenderDeps {
     onDelivered: (action: Action) => void;
     /** PagerDuty refused this action with a `4xx`. */
     onRejected: (action: Action, reason: string) => void;
+    /**
+     * This attempt failed, and PagerDuty certainly did not take the event. Not
+     * called when only the answer was lost, or after a server error: then the
+     * event may have been taken.
+     */
+    onNotAccepted: (action: Action) => void;
     /** Of these target keys, how many opened and closed again unsent. */
     countSuperseded: (keys: ReadonlySet<string>) => number;
     /** One request finished, for diagnostics. */

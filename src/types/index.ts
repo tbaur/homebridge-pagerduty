@@ -79,6 +79,22 @@ export interface SignalPluginConfig {
   signals?: unknown
 }
 
+/** The `maintenance` block, as written in `config.json`. */
+export interface MaintenanceConfig {
+  switch?: unknown
+  name?: unknown
+  maxMinutes?: unknown
+}
+
+/** The `options` block, as written in `config.json`. */
+export interface OptionsConfig {
+  deliveryFaultSensor?: unknown
+  deliveryFaultSensorName?: unknown
+  dryRun?: unknown
+  diagnosticsInterval?: unknown
+  structuredLogs?: unknown
+}
+
 /** Shape of one `platforms[]` entry in `config.json`. */
 export interface PagerDutyPlatformConfig {
   platform: string
@@ -88,16 +104,12 @@ export interface PagerDutyPlatformConfig {
   region?: unknown
   source?: unknown
   alerts?: unknown
-  maintenance?: { switch?: unknown; name?: unknown; maxMinutes?: unknown }
+  /** A {@link MaintenanceConfig}, once checked. */
+  maintenance?: unknown
   /** Keyed by plugin config key; see `pluginFromConfigKey`. */
   signals?: unknown
-  options?: {
-    deliveryFaultSensor?: unknown
-    deliveryFaultSensorName?: unknown
-    dryRun?: unknown
-    diagnosticsInterval?: unknown
-    structuredLogs?: unknown
-  }
+  /** An {@link OptionsConfig}, once checked. */
+  options?: unknown
 }
 
 /** A level after validation. */
@@ -186,7 +198,18 @@ export interface ResolvedConfig {
    * would resolve a live incident and delete the tile and its automations.
    */
   heldAlertIds: string[]
+  /**
+   * True when an `alerts` entry could not be identified: it is not an object,
+   * its `id` is unusable, or it repeats the id of another entry. It may be any
+   * alert that is missing from the list, so all of those are held too.
+   */
+  holdsUnlistedAlerts: boolean
   maintenance: { switch: boolean; name: string; maxMinutes: number }
+  /**
+   * True when it cannot be read whether the maintenance switch is wanted. Its
+   * accessory and saved state are kept, and `maintenance.switch` is false.
+   */
+  heldMaintenance: boolean
   /** Every plugin entry in config, allowed or not, so the settings screen keeps their values. */
   signalPlugins: ResolvedSignalPlugin[]
   heldSignals: HeldSignals

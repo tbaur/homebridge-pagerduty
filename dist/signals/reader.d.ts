@@ -22,6 +22,7 @@
  *   replaced, and an old connection would keep reading the deleted one.
  */
 import type { DatabaseSync } from 'node:sqlite';
+import type { StoreFile } from '../state/model';
 import type { CatalogEntry, PluginLogger, SignalRow } from '../types';
 /** The part of `node:sqlite` this file uses. */
 export interface SqliteModule {
@@ -36,6 +37,7 @@ export type PollResult = {
     complete: boolean;
     catalog: CatalogEntry[];
     invalidRows: number;
+    store?: StoreFile;
 } | {
     kind: 'unavailable';
     reason: string;

@@ -12,3 +12,4 @@ export * from './delivery-sensor';
 export * from './host';
 export * from './maintenance-switch';
 export * from './signal-switch';
+export * from './unidentified-accessory';

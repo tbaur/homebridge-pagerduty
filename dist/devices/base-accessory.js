@@ -23,6 +23,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.BaseAccessory = void 0;
 const settings_1 = require("../settings");
+const host_1 = require("./host");
 /** Shared behaviour for every accessory this plugin exposes. */
 class BaseAccessory {
     host;
@@ -53,7 +54,7 @@ class BaseAccessory {
     /** Throw the HAP error that shows No Response when unavailable. */
     requireAvailable() {
         if (this.unavailable) {
-            throw new this.host.api.hap.HapStatusError(this.host.api.hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE);
+            throw (0, host_1.noResponse)(this.host.api);
         }
     }
     /**

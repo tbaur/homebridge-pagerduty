@@ -23,7 +23,7 @@
 import type { Characteristic, CharacteristicValue, PlatformAccessory, Service, WithUUID } from 'homebridge' with { 'resolution-mode': 'import' }
 
 import { MANUFACTURER } from '../settings'
-import type { AccessoryHost, AccessoryInit } from './host'
+import { noResponse, type AccessoryHost, type AccessoryInit } from './host'
 
 /** A concrete HAP service class, such as `Service.Switch`. */
 export type ServiceConstructor = {
@@ -72,7 +72,7 @@ export abstract class BaseAccessory {
   /** Throw the HAP error that shows No Response when unavailable. */
   protected requireAvailable(): void {
     if (this.unavailable) {
-      throw new this.host.api.hap.HapStatusError(this.host.api.hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE)
+      throw noResponse(this.host.api)
     }
   }
 

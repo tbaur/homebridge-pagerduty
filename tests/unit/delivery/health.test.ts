@@ -67,6 +67,27 @@ describe('DeliveryHealth', () => {
     expect(health.causes({ plan: both, now: 120_000, storeUnreadableSince: null })).toEqual(['rejected', 'stalled'])
   })
 
+  it('keeps a stall carried over a restart until nothing is waiting, and does not bring it back', () => {
+    const health = new DeliveryHealth()
+    const gap = plan({ sendable: [action('a')] })
+    health.carryOver(['stalled'])
+    health.observe(gap, 0)
+    expect(health.causes({ plan: gap, now: 1, storeUnreadableSince: null })).toEqual(['stalled'])
+
+    health.observe(plan(), 2)
+    health.observe(gap, 3)
+    expect(health.causes({ plan: gap, now: 4, storeUnreadableSince: null })).toEqual([])
+  })
+
+  it('keeps a store fault carried over a restart until the store is read, and does not bring it back', () => {
+    const health = new DeliveryHealth()
+    health.carryOver(['store'])
+    expect(health.causes({ plan: plan(), now: 1, storeUnreadableSince: 0 })).toEqual(['store'])
+
+    expect(health.causes({ plan: plan(), now: 2, storeUnreadableSince: null })).toEqual([])
+    expect(health.causes({ plan: plan(), now: 4, storeUnreadableSince: 3 })).toEqual([])
+  })
+
   it('opens once the signal store has been unreadable for five minutes', () => {
     const health = new DeliveryHealth()
 

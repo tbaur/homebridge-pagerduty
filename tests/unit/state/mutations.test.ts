@@ -249,6 +249,21 @@ describe('applyRows', () => {
     expect(state.rowsSeen['homebridge-example/door']).toEqual(expect.objectContaining({ active: false, changedAt: 3_000 }))
   })
 
+  it('keeps a row that is missing from a new store file until its plugin writes it there', () => {
+    const state = emptyState()
+    const read = (rows: SignalRow[], now: number, isNewStore = false) => applyRows(state, { rows, complete: true, allowed: ALLOWED, switches: NO_SWITCHES, now, isNewStore })
+    read([row(), row({ signal: 'window', active: false })], 1_000)
+
+    expect(read([], 2_000, true)).toEqual(expect.objectContaining({ changed: [], dirty: true }))
+    expect(state.rowsSeen['homebridge-example/door']).toEqual(expect.objectContaining({ active: true, unwritten: true }))
+    expect(state.rowsSeen['homebridge-example/window'].unwritten).toBeUndefined()
+    expect(read([], 3_000)).toEqual(expect.objectContaining({ changed: [], dirty: false }))
+
+    expect(read([row()], 4_000)).toEqual(expect.objectContaining({ changed: [], dirty: true }))
+    expect(state.rowsSeen['homebridge-example/door'].unwritten).toBeUndefined()
+    expect(read([], 5_000).changed).toEqual(['homebridge-example/door'])
+  })
+
   it('sets a signal switch from the row, in both directions, and leaves signals without one alone', () => {
     const switches = new Set(['homebridge-example/door'])
     const state = emptyState()

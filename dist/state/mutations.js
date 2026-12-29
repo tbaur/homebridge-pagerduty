@@ -22,6 +22,7 @@ exports.applyRows = applyRows;
 exports.applySignalSwitchWrite = applySignalSwitchWrite;
 exports.pruneLevels = pruneLevels;
 exports.pruneSignals = pruneSignals;
+exports.markMaybeOpen = markMaybeOpen;
 exports.applyKeyChange = applyKeyChange;
 const settings_1 = require("../settings");
 const schema_1 = require("../signals/schema");
@@ -133,7 +134,9 @@ function nextDeadline(state, alerts) {
  * A changed row sets its signal's switch unless a person set the switch after
  * the row changed: the later change wins, by when it happened, not by when it
  * was read. A row that has gone counts as cleared, but only after a read that
- * is known to be complete.
+ * is known to be complete, and only if it was in this store file before. When
+ * the file was lost, its rows are gone without any condition having cleared,
+ * so each keeps its last value until its plugin writes it again.
  */
 function applyRows(state, update) {
     const result = { changed: [], dirty: false, timeOutOfRange: [] };
@@ -145,6 +148,10 @@ function applyRows(state, update) {
         const key = (0, schema_1.signalRefKey)(row);
         present.add(key);
         const previous = state.rowsSeen[key];
+        if (previous?.unwritten === true) {
+            delete previous.unwritten;
+            result.dirty = true;
+        }
         if (previous !== undefined && previous.active === row.active && previous.severity === row.severity) {
             if (previous.summary !== row.summary) {
                 previous.summary = row.summary;
@@ -160,6 +167,9 @@ function applyRows(state, update) {
         driveSwitch({ state, update, key, on: row.active, at: changedAt.at });
         result.changed.push(key);
         result.dirty = true;
+    }
+    if (update.isNewStore === true) {
+        keepMissingRows(state, present, result);
     }
     if (update.complete) {
         clearMissingRows(state, update, present, result);
@@ -182,10 +192,19 @@ function changeTime(updatedAt, now) {
     }
     return { at: updatedAt, outOfRange: false };
 }
+/** Mark each active row that the new store file does not have, so its absence is not read as a clear. */
+function keepMissingRows(state, present, result) {
+    for (const [key, seen] of Object.entries(state.rowsSeen)) {
+        if (seen.active && !present.has(key)) {
+            seen.unwritten = true;
+            result.dirty = true;
+        }
+    }
+}
 function clearMissingRows(state, update, present, result) {
     for (const [key, seen] of Object.entries(state.rowsSeen)) {
         const plugin = key.slice(0, key.lastIndexOf('/'));
-        if (present.has(key) || !seen.active || !update.allowed.includes(plugin)) {
+        if (present.has(key) || !seen.active || seen.unwritten === true || !update.allowed.includes(plugin)) {
             continue;
         }
         state.rowsSeen[key] = { ...seen, active: false, changedAt: update.now };
@@ -264,6 +283,21 @@ function pruneSignals(state, keep) {
         }
     }
     return changed;
+}
+/**
+ * Note that an alert may be open from now on, just before its trigger is sent.
+ *
+ * Without the note, a trigger that PagerDuty took but whose answer was lost
+ * leaves nothing to resolve when the alert closes, and the incident stays open.
+ * An existing record already owes that resolve, so it is left alone. Returns
+ * true when the note was written.
+ */
+function markMaybeOpen(state, trigger, at) {
+    if (state.delivered[trigger.key] !== undefined) {
+        return false;
+    }
+    state.delivered[trigger.key] = (0, model_1.sweptRecord)(trigger.dedupKey, at);
+    return true;
 }
 /**
  * Handle a changed routing key.
