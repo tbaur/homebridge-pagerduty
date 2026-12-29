@@ -1627,6 +1627,92 @@ describe('the signal store', () => {
       expect(h.api.actions).toEqual([opened, resolved])
     })
 
+    it('resolves a signal whose switch was turned off and on by hand, and pages for its next one', async () => {
+      const settings = signal({ signal: 'door', switch: true, switchName: 'Zone Two' })
+      const ref = { plugin: 'homebridge-example', signal: 'door' }
+      const script = [rows([row()], { store: old })]
+      const h = start(resolvedConfig({ alerts: [], signalPlugins: [allowedPlugin('homebridge-example', [settings])] }), { createReader: scriptedReader(script) })
+      await flush()
+      jest.advanceTimersByTime(2_000)
+      h.controller.setSignalSwitch(ref, false)
+      await flush()
+      h.controller.setSignalSwitch(ref, true)
+      await flush()
+      script.push(rows([window], { store: fresh }))
+      jest.advanceTimersByTime(HOUR + 2_000)
+      await flush()
+      expect(h.controller.isSignalSwitchOn(ref)).toBe(false)
+      expect(h.api.actions).toEqual([opened, resolved, opened, resolved])
+
+      script.push(rows([row({ updatedAt: Date.now() })], { store: fresh }))
+      jest.advanceTimersByTime(2_000)
+      await flush()
+      expect(h.api.actions.at(-1)).toBe(opened)
+    })
+
+    describe.each([['with a switch', true], ['without a switch', false]])('and an older copy of it was put back, for a signal %s', (_name, hasSwitch) => {
+      const settings = signal({ signal: 'door', switch: hasSwitch, switchName: 'Zone Two' })
+      const switched = resolvedConfig({ alerts: [], signalPlugins: [allowedPlugin('homebridge-example', [settings])] })
+
+      /** The door was in one state, then in the other, and then the file with the first state is back. */
+      async function putBack(wasActive: boolean): Promise<{ h: Harness; write: (active: boolean) => Promise<void> }> {
+        const before = row({ active: wasActive, updatedAt: Date.now() - HOUR })
+        const script = [
+          rows([before], { store: old }),
+          rows([row({ active: !wasActive, updatedAt: Date.now() })], { store: old }),
+          rows([before], { store: fresh }),
+          // Another signal changes, so the old row is read again.
+          rows([before, window], { store: fresh }),
+        ]
+        const h = start(switched, { createReader: scriptedReader(script) })
+        const write = async (active: boolean): Promise<void> => {
+          script.push(rows([row({ active, updatedAt: Date.now() })], { store: fresh }))
+          jest.advanceTimersByTime(2_000)
+          await flush()
+        }
+        await flush()
+        jest.advanceTimersByTime(2_000)
+        await flush()
+        jest.advanceTimersByTime(4_000)
+        await flush()
+        return { h, write }
+      }
+
+      it('keeps an active signal, and resolves it when its plugin says so', async () => {
+        const { h, write } = await putBack(false)
+        expect(h.api.actions).toEqual([opened])
+
+        await write(false)
+        expect(h.api.actions).toEqual([opened, resolved])
+        await write(true)
+        expect(h.api.actions).toEqual([opened, resolved, opened])
+      })
+
+      it('does not page again for a cleared signal, and pages when its plugin says so', async () => {
+        const { h, write } = await putBack(true)
+        expect(h.api.actions).toEqual([opened, resolved])
+
+        await write(true)
+        expect(h.api.actions).toEqual([opened, resolved, opened])
+      })
+
+      it('remembers which copy it is across a restart', async () => {
+        const { h } = await putBack(false)
+        await h.controller.stop()
+        running = []
+        const before = row({ active: false, updatedAt: Date.now() - HOUR })
+
+        const second = start(switched, { api: h.api, createReader: scriptedReader([rows([before], { store: fresh })]) })
+        await flush()
+        expect(second.api.actions).toEqual([opened])
+
+        jest.advanceTimersByTime(HOUR + 2_000)
+        await flush()
+        expect(second.api.actions).toEqual([opened, resolved])
+        expect(second.log.lines('warn')).toEqual([doorCleared])
+      })
+    })
+
     it('does not count a row as missing while the new file is only partly read, and starts no wait then', async () => {
       const script = [rows([row()], { store: old }), rows([window], { store: fresh, complete: false })]
       const h = start(config, { createReader: scriptedReader(script) })
@@ -1677,6 +1763,26 @@ describe('the signal store', () => {
 
     expect(second.api.actions).toEqual([sent])
     expect(second.controller.isSignalSwitchOn({ plugin: 'homebridge-example', signal: 'door' })).toBe(!wasActive)
+  })
+
+  it('pages for a signal after a power cut right after its switch was set by hand, although the clock is behind', async () => {
+    const config = resolvedConfig({ alerts: [], signalPlugins: [allowedPlugin('homebridge-example', [signal({ signal: 'door', switch: true, switchName: 'Zone Two' })])] })
+    const ref = { plugin: 'homebridge-example', signal: 'door' }
+    const first = start(config, { createReader: scriptedReader([rows([row({ active: false, updatedAt: Date.now() })])]) })
+    first.controller.setSignalSwitch(ref, true)
+    first.controller.setSignalSwitch(ref, false)
+    await flush()
+    // No read follows, so the state file says that one may still bring an older change.
+    await first.controller.stop()
+    running = []
+    expect((await stateOnDisk(first)).switches['homebridge-example/door']?.unread).toBe(true)
+
+    jest.setSystemTime(Date.now() - 30 * MINUTE)
+    const second = start(config, { createReader: scriptedReader([rows([row({ updatedAt: Date.now() })])]) })
+    await flush()
+
+    expect(second.controller.isSignalSwitchOn(ref)).toBe(true)
+    expect(second.api.actions).toEqual(['trigger homebridge/homebridge-example/door warning'])
   })
 
   it('keeps what a person set over an older row change read next, and follows every later one, whatever the clock says', async () => {

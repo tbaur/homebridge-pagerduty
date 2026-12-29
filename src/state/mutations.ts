@@ -19,7 +19,6 @@ import type { PersistedState, RowSeen } from './model'
 import { acceptedRecord, isSignalSwitchOn, levelKey, sweptRecord } from './model'
 
 const MINUTE_MS = 60_000
-const NO_SWITCHES: ReadonlySet<string> = new Set()
 
 /**
  * Apply a level switch write.
@@ -207,7 +206,8 @@ export interface RowsResult {
  * be complete, and only if it was in this store file before. When the file was
  * lost, its rows are gone without any condition having cleared, so each keeps
  * its last value until its plugin writes it again, or until
- * {@link clearUnwrittenRows}.
+ * {@link clearUnwrittenRows}. The same goes when an older copy of the file is
+ * put back: what a row in it says is older than what was read last.
  */
 export function applyRows(state: PersistedState, update: RowsUpdate): RowsResult {
   const result: RowsResult = { changed: [], dirty: false, timeOutOfRange: [] }
@@ -217,21 +217,25 @@ export function applyRows(state: PersistedState, update: RowsUpdate): RowsResult
       continue
     }
     const key = signalRefKey(row)
-    present.add(key)
     const previous = state.rowsSeen[key]
+    const changedAt = changeTime(row.updatedAt, update.now)
+    const isOld = previous !== undefined && isOldCopy(state, { previous, at: changedAt.at, now: update.now })
+    if (isOld && row.active !== previous.active) {
+      continue
+    }
+    present.add(key)
     if (previous?.unwritten === true) {
       delete previous.unwritten
       delete previous.waitedMs
       result.dirty = true
     }
-    if (previous !== undefined && previous.active === row.active && previous.severity === row.severity) {
-      if (previous.summary !== row.summary) {
+    if (previous !== undefined && (isOld || (previous.active === row.active && previous.severity === row.severity))) {
+      if (!isOld && previous.summary !== row.summary) {
         previous.summary = row.summary
         result.dirty = true
       }
       continue
     }
-    const changedAt = changeTime(row.updatedAt, update.now)
     if (changedAt.outOfRange) {
       result.timeOutOfRange.push(key)
     }
@@ -264,6 +268,25 @@ function changeTime(updatedAt: number, now: number): { at: number; outOfRange: b
     return { at: now, outOfRange: tooOld || updatedAt > now + SIGNAL_TIME_SKEW_MS }
   }
   return { at: updatedAt, outOfRange: false }
+}
+
+/**
+ * True when a change came before another one. While the clock says that the
+ * other one is still to come, the clock was wrong for one of them, so their
+ * times prove nothing.
+ */
+function isKnownOlder(at: number, other: number, now: number): boolean {
+  return at < other && other <= now
+}
+
+/**
+ * True for a row that was in the store file before it replaced another one, and
+ * that is older than a change that was already read. Its plugin has not written
+ * it since, so it is no news.
+ */
+function isOldCopy(state: PersistedState, input: { previous: RowSeen; at: number; now: number }): boolean {
+  const since = state.signalStore?.since
+  return since !== undefined && input.at < since && isKnownOlder(input.at, input.previous.changedAt, input.now)
 }
 
 /**
@@ -326,8 +349,7 @@ export function addWaitedTime(state: PersistedState, plugin: string, ms: number)
 
 /**
  * Stop waiting for a plugin to write its lost rows again, and count them as
- * cleared. The plugin changed nothing, so a switch that a person set since the
- * row last changed stays as it is. Returns the rows by `<plugin>/<signal>`.
+ * cleared. Returns them by `<plugin>/<signal>`.
  */
 export function clearUnwrittenRows(
   state: PersistedState,
@@ -337,17 +359,11 @@ export function clearUnwrittenRows(
   const cleared: string[] = []
   for (const [key, seen] of Object.entries(state.rowsSeen)) {
     if (seen.unwritten === true && pluginOf(key) === plugin) {
-      clearRow(state, isSetByHand(state, key, seen) ? { now: update.now, switches: NO_SWITCHES } : update, key, seen)
+      clearRow(state, update, key, seen)
       cleared.push(key)
     }
   }
   return cleared
-}
-
-/** A row gives its switch its own time, so a switch with another time was set by a person later. */
-function isSetByHand(state: PersistedState, key: string, seen: RowSeen): boolean {
-  const current = state.switches[key]
-  return current !== undefined && current.changedAt !== seen.changedAt
 }
 
 function clearRow(state: PersistedState, update: Pick<RowsUpdate, 'switches' | 'now'>, key: string, seen: RowSeen): void {
@@ -355,12 +371,12 @@ function clearRow(state: PersistedState, update: Pick<RowsUpdate, 'switches' | '
   driveSwitch({ state, update, key, on: false, at: update.now })
 }
 
-function driveSwitch(input: { state: PersistedState; update: Pick<RowsUpdate, 'switches'>; key: string; on: boolean; at: number }): void {
+function driveSwitch(input: { state: PersistedState; update: Pick<RowsUpdate, 'switches' | 'now'>; key: string; on: boolean; at: number }): void {
   if (!input.update.switches.has(input.key)) {
     return
   }
   const current = input.state.switches[input.key]
-  if (current?.unread === true && input.at < current.changedAt) {
+  if (current?.unread === true && isKnownOlder(input.at, current.changedAt, input.update.now)) {
     return
   }
   input.state.switches[input.key] = { on: input.on, changedAt: input.at }

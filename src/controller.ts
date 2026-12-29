@@ -879,8 +879,10 @@ export class AlertController {
     if (store === undefined || !complete || (known?.ino === store.ino && known.bornAt === store.bornAt)) {
       return { isNewStore: false, hasStoreChanged: false }
     }
-    state.signalStore = store
-    return { isNewStore: known !== undefined && !isSameStoreFile(known, store), hasStoreChanged: true }
+    const isNewStore = known !== undefined && !isSameStoreFile(known, store)
+    const since = isNewStore ? this.now() : known?.since
+    state.signalStore = { ...store, ...(since === undefined ? {} : { since }) }
+    return { isNewStore, hasStoreChanged: true }
   }
 
   /**

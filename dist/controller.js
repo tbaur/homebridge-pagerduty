@@ -760,8 +760,10 @@ class AlertController {
         if (store === undefined || !complete || (known?.ino === store.ino && known.bornAt === store.bornAt)) {
             return { isNewStore: false, hasStoreChanged: false };
         }
-        state.signalStore = store;
-        return { isNewStore: known !== undefined && !(0, model_1.isSameStoreFile)(known, store), hasStoreChanged: true };
+        const isNewStore = known !== undefined && !(0, model_1.isSameStoreFile)(known, store);
+        const since = isNewStore ? this.now() : known?.since;
+        state.signalStore = { ...store, ...(since === undefined ? {} : { since }) };
+        return { isNewStore, hasStoreChanged: true };
     }
     /**
      * Decide how long to wait for each plugin whose active signals are not in a

@@ -370,7 +370,7 @@ export function parseState(raw: string): PersistedState | undefined {
 }
 
 function isStoreFile(value: unknown): boolean {
-  return isRecord(value) && isTime(value.ino) && isTimeOrNull(value.bornAt)
+  return isRecord(value) && isTime(value.ino) && isTimeOrNull(value.bornAt) && (value.since === undefined || isTime(value.since))
 }
 
 function isFaultCauses(value: unknown): boolean {

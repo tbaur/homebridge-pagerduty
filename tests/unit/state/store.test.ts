@@ -472,12 +472,12 @@ describe('parseState', () => {
 
   it('reads the fields that say nothing about an alert, and drops one alone when it is damaged', () => {
     const ownDeadlines = { bootId: 'boot-1', clockOffset: 5, alerts: ['leak'], maintenance: true }
-    const extra = { signalStore: { ino: 7, bornAt: null }, faultCauses: ['stalled', 'store'], ownDeadlines }
+    const extra = { signalStore: { ino: 7, bornAt: null, since: 9 }, faultCauses: ['stalled', 'store'], ownDeadlines }
     expect(parseState(JSON.stringify({ ...populated(), ...extra }))).toEqual({ ...populated(), ...extra })
 
     // None says what is open in PagerDuty, so none is worth the resolve sweep.
     for (const damage of [
-      { signalStore: 5 }, { signalStore: { ino: 'x', bornAt: 1 } },
+      { signalStore: 5 }, { signalStore: { ino: 'x', bornAt: 1 } }, { signalStore: { ino: 7, bornAt: 1, since: 'x' } },
       { faultCauses: 'stalled' }, { faultCauses: ['unknown'] },
       { ownDeadlines: null }, { ownDeadlines: { ...ownDeadlines, bootId: 1 } }, { ownDeadlines: { ...ownDeadlines, clockOffset: 'x' } },
       { ownDeadlines: { ...ownDeadlines, alerts: [7] } }, { ownDeadlines: { ...ownDeadlines, maintenance: 'yes' } },

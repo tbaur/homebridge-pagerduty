@@ -67,6 +67,8 @@ export interface SavedOwnDeadlines {
 export interface StoreFile {
     ino: number;
     bornAt: number | null;
+    /** When it was first read in place of another file. Absent when it replaced none. */
+    since?: number;
 }
 /** True unless the two are known to be different files. */
 export declare function isSameStoreFile(a: StoreFile, b: StoreFile): boolean;

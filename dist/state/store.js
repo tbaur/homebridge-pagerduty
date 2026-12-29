@@ -334,7 +334,7 @@ function parseState(raw) {
     return isPersistedState(parsed) ? parsed : undefined;
 }
 function isStoreFile(value) {
-    return isRecord(value) && isTime(value.ino) && isTimeOrNull(value.bornAt);
+    return isRecord(value) && isTime(value.ino) && isTimeOrNull(value.bornAt) && (value.since === undefined || isTime(value.since));
 }
 function isFaultCauses(value) {
     return Array.isArray(value) && value.every((cause) => model_1.LASTING_CAUSES.includes(cause));

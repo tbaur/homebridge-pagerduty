@@ -343,7 +343,7 @@ describe('applyRows', () => {
     expect(state.switches['homebridge-example/door']).toEqual({ on: false, changedAt: 3_000 })
   })
 
-  it.each([true, false])('leaves a switch that a person set since the row changed (%s) when it stops waiting for a lost row', (on) => {
+  it.each([true, false])('turns off a switch that a person set since the row changed (%s) when it stops waiting for a lost row', (on) => {
     const key = 'homebridge-example/door'
     const switches = new Set([key])
     const state = emptyState()
@@ -357,7 +357,57 @@ describe('applyRows', () => {
 
     expect(clearUnwrittenRows(state, 'homebridge-example', { switches, now: 3_000 })).toEqual([key])
     expect(state.rowsSeen[key].active).toBe(false)
-    expect(isSignalSwitchOn(state, key)).toBe(on)
+    expect(isSignalSwitchOn(state, key)).toBe(false)
+  })
+
+  it('ignores a cleared row of an older copy of the store file, until its plugin writes it', () => {
+    const key = 'homebridge-example/door'
+    const switches = new Set([key])
+    const state = emptyState()
+    const read = (rows: SignalRow[], now: number, isNewStore = false) => applyRows(state, { rows, complete: true, allowed: ALLOWED, switches, now, isNewStore })
+    read([row({ active: true, updatedAt: 500 })], 1_000)
+    state.signalStore = { ino: 2, bornAt: 2, since: 2_000 }
+
+    const old = row({ active: false, updatedAt: 400 })
+    expect(read([old], 2_000, true).changed).toEqual([])
+    expect(read([old], 3_000).changed).toEqual([])
+    expect(state.rowsSeen[key]).toEqual(expect.objectContaining({ active: true, severity: 'warning', unwritten: true }))
+    expect(isSignalSwitchOn(state, key)).toBe(true)
+
+    // Not even once the wait for its plugin is over.
+    clearUnwrittenRows(state, 'homebridge-example', { switches, now: 4_000 })
+    expect(read([old], 5_000).changed).toEqual([])
+    expect(isSignalSwitchOn(state, key)).toBe(false)
+
+    expect(read([row({ active: true, updatedAt: 6_000 })], 6_000).changed).toEqual([key])
+    expect(isSignalSwitchOn(state, key)).toBe(true)
+  })
+
+  it('keeps the severity and text it read last when an older copy of the store file has the row active too', () => {
+    const key = 'homebridge-example/door'
+    const switches = new Set([key])
+    const state = emptyState()
+    const read = (rows: SignalRow[], now: number, isNewStore = false) => applyRows(state, { rows, complete: true, allowed: ALLOWED, switches, now, isNewStore })
+    read([row({ updatedAt: 500 })], 1_000)
+    applySignalSwitchWrite(state, key, { on: false, at: 1_100 })
+    markSwitchesRead(state)
+    state.signalStore = { ino: 2, bornAt: 2, since: 2_000 }
+
+    expect(read([row({ severity: 'critical', summary: 'Old text', updatedAt: 400 })], 2_000, true)).toEqual({ changed: [], dirty: false, timeOutOfRange: [] })
+    // It is active in the file, so there is no wait that ends it.
+    expect(state.rowsSeen[key]).toEqual({ active: true, severity: 'warning', summary: 'Door open', changedAt: 500 })
+    expect(isSignalSwitchOn(state, key)).toBe(false)
+    expect(read([], 3_000).changed).toEqual([key])
+  })
+
+  it('follows a row of a new store file that only a wrong clock dates before the last change', () => {
+    const key = 'homebridge-example/door'
+    const state = emptyState()
+    const read = (active: boolean, now: number) => applyRows(state, { rows: [row({ active, updatedAt: now - 1 })], complete: true, allowed: ALLOWED, switches: NO_SWITCHES, now })
+    read(false, 9_000)
+    state.signalStore = { ino: 2, bornAt: 2, since: 2_000 }
+
+    expect(read(true, 2_000).changed).toEqual([key])
   })
 
   it('sets a signal switch from the row, in both directions, and leaves signals without one alone', () => {
@@ -393,6 +443,19 @@ describe('applyRows', () => {
     expect(result.changed).toEqual(['homebridge-example/door'])
     expect(state.rowsSeen['homebridge-example/door'].severity).toBe('critical')
     expect(state.switches['homebridge-example/door']).toEqual({ on: false, changedAt: 1_500, unread: true })
+  })
+
+  it('follows a row change when the clock is behind a switch that a person set since the last read', () => {
+    const key = 'homebridge-example/door'
+    const switches = new Set([key])
+    const state = emptyState()
+    applyRows(state, { rows: [row({ updatedAt: 8_000 })], complete: true, allowed: ALLOWED, switches, now: 8_000 })
+    applySignalSwitchWrite(state, key, { on: false, at: 8_100 })
+    applySignalSwitchWrite(state, key, { on: true, at: 8_200 })
+
+    applyRows(state, { rows: [row({ active: false, updatedAt: 500 })], complete: true, allowed: ALLOWED, switches, now: 600 })
+
+    expect(isSignalSwitchOn(state, key)).toBe(false)
   })
 
   it.each([['the row', false], ['a person, before the last read', true]])(

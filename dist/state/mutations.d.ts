@@ -106,7 +106,8 @@ export interface RowsResult {
  * be complete, and only if it was in this store file before. When the file was
  * lost, its rows are gone without any condition having cleared, so each keeps
  * its last value until its plugin writes it again, or until
- * {@link clearUnwrittenRows}.
+ * {@link clearUnwrittenRows}. The same goes when an older copy of the file is
+ * put back: what a row in it says is older than what was read last.
  */
 export declare function applyRows(state: PersistedState, update: RowsUpdate): RowsResult;
 /**
@@ -119,8 +120,7 @@ export declare function pluginsWithUnwrittenRows(state: PersistedState): Map<str
 export declare function addWaitedTime(state: PersistedState, plugin: string, ms: number): void;
 /**
  * Stop waiting for a plugin to write its lost rows again, and count them as
- * cleared. The plugin changed nothing, so a switch that a person set since the
- * row last changed stays as it is. Returns the rows by `<plugin>/<signal>`.
+ * cleared. Returns them by `<plugin>/<signal>`.
  */
 export declare function clearUnwrittenRows(state: PersistedState, plugin: string, update: Pick<RowsUpdate, 'switches' | 'now'>): string[];
 /** A person set a signal switch. Returns true when it changed. */
