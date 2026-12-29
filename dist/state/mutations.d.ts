@@ -54,6 +54,19 @@ export declare function applyMaintenance(state: PersistedState, write: {
 export declare function cancelDisabledResolveTimers(state: PersistedState, alerts: readonly ResolvedAlert[]): ResolvedAlert[];
 /** The soonest resolve or maintenance deadline, or undefined when none is set. */
 export declare function nextDeadline(state: PersistedState, alerts: readonly ResolvedAlert[]): number | undefined;
+/** The deadlines that were set in this run, and so by the clock as it was then. */
+export interface OwnDeadlines {
+    /** Alert ids. */
+    alerts: Set<string>;
+    maintenance: boolean;
+}
+/**
+ * Move the deadlines that were set in this run by a correction of the clock,
+ * so each still lasts as long as it was meant to. A deadline from an earlier
+ * run was set by a clock that was right, so it stays. Returns true when any
+ * moved.
+ */
+export declare function shiftDeadlines(state: PersistedState, own: OwnDeadlines, byMs: number): boolean;
 /** Inputs to {@link applyRows}. */
 export interface RowsUpdate {
     rows: readonly SignalRow[];
@@ -63,6 +76,8 @@ export interface RowsUpdate {
     /** Signals that have a switch, by `<plugin>/<signal>`. */
     switches: ReadonlySet<string>;
     now: number;
+    /** True when the store is not the file that `rowsSeen` was read from. */
+    isNewStore?: boolean;
 }
 /** Result of {@link applyRows}. */
 export interface RowsResult {
@@ -85,9 +100,19 @@ export interface RowsResult {
  * A changed row sets its signal's switch unless a person set the switch after
  * the row changed: the later change wins, by when it happened, not by when it
  * was read. A row that has gone counts as cleared, but only after a read that
- * is known to be complete.
+ * is known to be complete, and only if it was in this store file before. When
+ * the file was lost, its rows are gone without any condition having cleared,
+ * so each keeps its last value until its plugin writes it again, or until
+ * {@link clearUnwrittenRows}.
  */
 export declare function applyRows(state: PersistedState, update: RowsUpdate): RowsResult;
+/** The plugins that have not written an active row again since the store file was lost. */
+export declare function pluginsWithUnwrittenRows(state: PersistedState): Set<string>;
+/**
+ * Stop waiting for a plugin to write its lost rows again, and count them as
+ * cleared. Returns them by `<plugin>/<signal>`.
+ */
+export declare function clearUnwrittenRows(state: PersistedState, plugin: string, update: Pick<RowsUpdate, 'switches' | 'now'>): string[];
 /** A person set a signal switch. Returns true when it changed. */
 export declare function applySignalSwitchWrite(state: PersistedState, refKey: string, write: {
     on: boolean;
@@ -119,11 +144,27 @@ export declare function pruneSignals(state: PersistedState, keep: {
     held: (refKey: string) => boolean;
 }): boolean;
 /**
+ * Note that an alert may be open from now on, just before its trigger is sent.
+ *
+ * Without the note, a trigger that PagerDuty took but whose answer was lost
+ * leaves nothing to resolve when the alert closes, and the incident stays open.
+ * An existing record already owes that resolve, so it is left alone. Returns
+ * true when the note was written.
+ */
+export declare function markMaybeOpen(state: PersistedState, trigger: {
+    key: string;
+    dedupKey: string;
+}, at: number): boolean;
+/**
  * Handle a changed routing key.
  *
  * PagerDuty drops a resolve sent on a different key, so alerts opened on the
  * old key cannot be closed from here. Their records are cleared, and the
  * reconciler triggers whatever is still active on the new key. Returns the
- * delivered keys that were orphaned, for the warning.
+ * target keys that were orphaned, for the warning: those PagerDuty confirmed
+ * open, and those that only may be.
  */
-export declare function applyKeyChange(state: PersistedState, fingerprint: string): string[];
+export declare function applyKeyChange(state: PersistedState, fingerprint: string): {
+    open: string[];
+    maybeOpen: string[];
+};

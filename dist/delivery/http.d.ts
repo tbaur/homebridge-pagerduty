@@ -39,8 +39,9 @@ export type JsonPost = (url: string, body: unknown, options: JsonRequestOptions)
 /**
  * POST a JSON body and read the response as text.
  *
- * Rejects with {@link ConnectionError} for anything that prevented an answer
- * and {@link ProtocolError} when the answer was too large. A non-2xx status
+ * Rejects with {@link ConnectionError} for anything that prevented an answer,
+ * marked `notSent` when no connection was made, and {@link ProtocolError} when
+ * the answer was too large. A non-2xx status
  * is returned, not thrown: PagerDuty's `400` body explains what was wrong.
  *
  * Redirects are not followed. PagerDuty does not issue them, and following one

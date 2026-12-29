@@ -53,6 +53,8 @@ It opens when any of these is true, and closes when none is:
 - PagerDuty rejected an event, and the alert has not changed since.
 - The signal store has been unreadable for 5 minutes.
 
+If it is open when Homebridge restarts, it stays open until a page gets through or the store can be read, so a restart in the middle of an outage does not look like a recovery.
+
 Maintenance never opens it on its own. It cannot detect a deleted integration key, because PagerDuty accepts events sent to one.
 
 ## How alerts behave
@@ -77,7 +79,7 @@ A repeat On does restart the alert's resolve timer, if it has one.
 
 ### Resolve timer
 
-`resolveAfterMinutes` on an alert, `0` for none. The timer starts when any level turns on and restarts on every On write. When it runs out, every level turns off and the alert resolves. Turning all levels off cancels it. Setting it back to `0` cancels a timer that is already running, and the switches stay as they are. The deadline is saved as a time of day, so it survives a restart, and a deadline that passed while Homebridge was down fires at startup.
+`resolveAfterMinutes` on an alert, `0` for none. The timer starts when any level turns on and restarts on every On write. When it runs out, every level turns off and the alert resolves. Turning all levels off cancels it. Setting it back to `0` cancels a timer that is already running, and the switches stay as they are. The deadline is saved as a time of day, so it survives a restart, and a deadline that passed while Homebridge was down fires at startup. If the clock is corrected while the timer runs, as on a board that starts with the wrong time, the timer still runs for its full length.
 
 ### Maintenance
 
@@ -90,7 +92,7 @@ While the maintenance switch is on:
 
 When maintenance ends, anything still active is sent. A condition that started and ended during maintenance sends nothing.
 
-Maintenance turns itself off after `maintenance.maxMinutes` (default 240, at most 10080). Turning it on or off logs at `info`; turning itself off logs at `warn`. If you set `maintenance.switch` to false while maintenance is on, maintenance ends at the next start and the switch is removed.
+Maintenance turns itself off after `maintenance.maxMinutes` (default 240, at most 10080), even when the clock is corrected meanwhile. Turning it on or off logs at `info`; turning itself off logs at `warn`. If you set `maintenance.switch` to false while maintenance is on, maintenance ends at the next start and the switch is removed. If the setting cannot be read, such as `"true"` in quotes, the switch stays and shows No Response, and maintenance that is on still turns itself off on time.
 
 ### Flapping
 
@@ -111,15 +113,16 @@ Another Homebridge plugin can page through this one by writing to the [signal st
 For every alert, the plugin saves two things to disk: what should be true, based on the switches, signal rows, timers and maintenance, and what PagerDuty has accepted. One sender compares the two and sends whatever makes PagerDuty match, one request at a time.
 
 - **Restart:** the next start picks up where the last one stopped. An unsent resolve is sent then.
-- **Outage:** nothing is queued. When PagerDuty answers again, the plugin sends the current state. The recovery line counts alerts that opened and closed while PagerDuty was unreachable and were never sent.
+- **Outage:** nothing is queued. When PagerDuty answers again, the plugin sends the current state. An alert that opened and closed while PagerDuty was unreachable is not sent, and the recovery line counts it. An alert that opens and closes while another request is in flight is not sent either, and nothing counts it.
 - **Only an accepted event counts:** an alert is recorded as open in PagerDuty only after PagerDuty accepts it. What is recorded is what was sent, so a severity raised while a request was in flight is still sent afterwards.
+- **A lost answer:** if a page was sent but no answer came back, PagerDuty may or may not have it. The page is sent again under the same key, which cannot open a second incident. If the alert closes first, even while Homebridge restarts, a resolve is sent instead, so no incident is left open. A resolve for an alert that never opened is harmless.
 - **Rejected events:** a `400`, `413` or `422` means the event itself is wrong. PagerDuty's reason is logged, the delivery sensor opens, and the same event is not sent again. The alert is retried once it changes, after an upgrade, or after the key, region or source changes.
 - **Retries:** network errors, server errors, rate limits and any `4xx` that PagerDuty does not send are retried on their own, waiting longer each time. [Status handling](EVENTS-API.md#status-handling) gives each wait.
 - **Send order:** resolves go first, then new alerts and severity raises, then summary updates, and a [flapping](#flapping) alert waits.
 - **A lost state file:** if the state file cannot be parsed, it is moved aside (the newest few such files are kept, older ones deleted), and the plugin sends a resolve for every alert that should be closed. A resolve for an alert that is not open is harmless. Any other read error, such as a permission problem, stops the platform instead, so the problem is visible.
-- **An invalid alert entry is held.** Its switch, its saved state and any open PagerDuty alert stay exactly as they were until the entry is fixed. A typo in a summary cannot resolve a live incident or delete a tile.
-- **A removed alert** (its `id` is gone from the config) is resolved if it was open, and its switches are removed.
-- **A changed integration key:** PagerDuty ignores a resolve sent on a different key. The plugin names each alert that was open on the old key in one `warn` so you can resolve it by hand, then sends anything still active on the new key. The state file stores only a one-way fingerprint of the key.
+- **An invalid alert entry is held.** Its switch, its saved state and any open PagerDuty alert stay exactly as they were until the entry is fixed. A typo in a summary cannot resolve a live incident or delete a tile. If the `id` itself is damaged, the plugin cannot tell which alert the entry was, so it holds every alert that is missing from the list until the entry is fixed.
+- **A removed alert** (its `id` is gone from the config, and every entry in the list can be read) is resolved if it was open, and its switches are removed.
+- **A changed integration key:** PagerDuty ignores a resolve sent on a different key. One `warn` names each alert that was open on the old key, and each one that may be open because PagerDuty's answer to its page never arrived, so you can resolve them by hand. Then the plugin sends anything still active on the new key. The state file stores only a one-way fingerprint of the key.
 - **One instance per install:** two copies of the plugin on one storage directory, such as in two child bridges, would overwrite each other's record of what PagerDuty accepted. The plugin holds a lock file while it runs, naming its host and process. A second copy logs an `error`, keeps its accessories at No Response, and starts on its own once the first one stops. If two copies start at the same moment and both take a stale lock, the one that lost notices within 30 seconds, stops sending and waits. A lock left by a crash is taken over at once if its process is gone, and within 5 minutes otherwise, including a lock from another host (another container sharing the storage directory), whose process cannot be checked.
 
 Files written: everything goes in one `homebridge-pagerduty` directory inside the Homebridge storage directory, readable only by its owner. It holds `state.json`, `instance.lock` while the plugin runs, and, once a plugin is allowed or another plugin has created it, `signals-2026-10-24/signals.sqlite` with its `-wal` and `-shm` files. `signals-2026-10-24` names the signal store interface, and is explained in [SIGNALS.md](SIGNALS.md#interface-identifier). The settings screen for Plugin Signals is written to `.homebridge-pagerduty-v1.schema.json` in the storage directory itself, where the Homebridge UI looks for it. The state file is replaced atomically on every change, except new text that another plugin wrote for a signal, which is saved within seconds. Changes that arrive while a write is in progress are merged into the next write. Deleting the directory removes everything the plugin wrote; do that only with no alerts open, because the plugin then forgets what is open in PagerDuty.
@@ -183,7 +186,7 @@ Each signal takes:
 | `summary` | the plugin's text | PagerDuty Message, up to 1024 characters. Blank uses the plugin's text |
 | `severity` | `plugin` | The settings screen shows the severity the plugin wrote. `plugin` keeps that severity, including when the plugin changes it. `info`, `warning`, `error` or `critical` replaces it |
 | `bypassMaintenance` | `false` | Page even while maintenance is on |
-| `switch` | `false` | Add a HomeKit switch for this signal. Up to 20 signal switches |
+| `switch` | `false` | Add a HomeKit switch for this signal. Up to 20 signal switches work. One past that number is not created. One that already existed is kept but shows No Response, and its signal follows the plugin, whatever the switch was set to by hand |
 | `switchName` | the signal name in title case | The switch's name in HomeKit, up to 64 characters. See [HomeKit names](#homekit-names) |
 
 A problem here never stops the plugin, and each one logs a `warn`:
@@ -261,8 +264,9 @@ HomeKit accepts a name that starts and ends with a letter or digit and holds onl
 - **A config that cannot be used** (a malformed key, a `source` that is set but invalid, `alerts` that is not a list): the reasons are logged at `error`, the platform stops, and cached accessories are kept. They show No Response until it is fixed. A guessed `source` could merge your alerts with another install's, so an invalid one is not replaced.
 - **A blank or `null` `source`:** `homebridge` is used, with a `warn`. If you had set a different `source`, each open alert pages again under the new one. If another install that shares the integration key also uses `homebridge`, the alerts of the two installs merge, so set `source` on each.
 - **One bad alert entry with a usable `id`:** that alert is held (see [Reliability in detail](#reliability-in-detail)), with a `warn` that names the problem.
-- **An entry with no usable `id`:** skipped with a `warn`.
-- **A repeated `id`:** the second entry is skipped with a `warn`.
+- **An entry with no usable `id`, or a repeated `id`:** skipped with a `warn`. It may be an alert you already had, so every alert that is missing from the list is held until the entry is fixed: its switches show No Response, and nothing is sent or removed for it. To remove an alert, delete its whole entry.
+- **A `maintenance` or `maintenance.switch` that cannot be read:** the maintenance switch is kept and shows No Response, with a `warn`.
+- **Any other checkbox that is not `true` or `false`,** such as `"dryRun": "true"` in quotes: its default is used, with a `warn`. For `dryRun` that means real pages are sent.
 - **Out-of-range numbers:** clamped, with a `warn`.
 - **An unusable maintenance switch or delivery sensor name** (too long, not text, or with control characters): the default name is used, with a `warn`.
 - **A name HomeKit would refuse:** fixed as [HomeKit names](#homekit-names) describes, with a `warn`.
@@ -273,7 +277,7 @@ HomeKit accepts a name that starts and ends with a letter or digit and holds onl
 
 A switch's identity is its alert `id` and its severity. A signal switch's identity is the plugin's package name and the signal name. The maintenance switch and the delivery sensor each have a fixed identity, whatever they are named. A display name never enters identity, so renaming keeps the room and the automations. The startup report notes each rename, for example `Alert switch: leak (critical; renamed Water Leak Critical to Leak Critical)`.
 
-Cached accessories are adopted at startup, never recreated. Only removing an alert's `id` from the config removes its switches. A signal switch is removed when its box is unchecked, its signal is muted, its plugin is no longer allowed, or it falls past the 20-switch cap. A held alert or held signal keeps its accessories.
+Cached accessories are adopted at startup, never recreated. Only removing an alert's `id` from the config removes its switches. A signal switch is removed when its box is unchecked, its signal is muted, its plugin is no longer allowed, or its signal entry is deleted. A held alert, a held signal, a held maintenance switch and a signal switch past the limit of 20 keep their accessories. While there is any of those, a cached accessory whose saved identity is damaged is kept too and shows No Response, because it may be one of them.
 
 Only one `PagerDuty` platform is supported per Homebridge. A second block in the same process logs an error and disables itself. A second copy in another child bridge waits for the [instance lock](#reliability-in-detail).
 
@@ -307,14 +311,20 @@ Only one `PagerDuty` platform is supported per Homebridge. A second block in the
 | `pages are not going out; delivery sensor open` | warn | The delivery sensor opened because a page is stuck or the signal store is unreadable |
 | `pages are going out again; delivery sensor closed` | info | It closed |
 | `alert garage-door is held until fixed (nothing is sent or removed): ...` | warn | An invalid alert entry |
-| `the integration key changed while 1 alert(s) were open: ...` | warn | Resolve the named alerts in PagerDuty by hand |
+| `until the alerts entry above is fixed, every alert that is missing from the list is held, ...` | warn | An `alerts` entry could not be identified. The line above it says which one. The startup report adds `Alerts missing from the list are held` |
+| `maintenance.switch is not true or false; the maintenance switch is kept as it is until fixed` | warn | A maintenance setting that cannot be read |
+| `options.dryRun is not true or false; using false` | warn | A checkbox that cannot be read. The line names the value in use |
+| `the integration key changed while 1 alert(s) were open: ...` | warn | Resolve the named alerts in PagerDuty by hand. PagerDuty never answered for an alert listed as `may be open`, so check whether it is |
 | `state file was unreadable; moved aside and starting empty: ...` | warn | Followed by a resolve sweep |
 | `sending resolve for 4 alert(s) the lost state file may have left open` | warn | The resolve sweep |
 | `signal store unavailable (...); keeping the last rows read` | warn | A read error. Nothing is cleared. A locked store (`busy`) logs this only after 5 minutes, when the delivery sensor opens |
 | `signal store: homebridge-example wrote an updated_at that is not a time in Unix milliseconds; using the time it was read` | info | That plugin writes its times in seconds or nanoseconds. Its signals still work. Tell its author |
+| `signal store: the file is new; 2 active signal(s) stay as they were while waiting for their plugins to write them again` | info | The store file was deleted or replaced. Its missing rows are not read as cleared |
+| `signal store: homebridge-example has not written 1 active signal(s) again since the file was lost; counting as cleared: ...` | warn | The wait is over, and the named signals' alerts resolve. It lasts an hour once that plugin has written to the new file, and 12 hours while it has written nothing. If a condition is still there, check that plugin: when it writes the signal, it pages again |
+| `signal store: homebridge-example/sump-high has been active for 3 days. ...` | warn | Logged at startup for a signal that has been active for a day or more. If the plugin that wrote it was removed, see [Troubleshooting](#troubleshooting) |
 | `signal store: homebridge-example writes signals; allow it under Plugin Signals to page for it` | info | A plugin writes signals but is not allowed. Allow it to let it page |
 | `could not update the settings screen (...); Plugin Signals may be out of date` | warn | The settings screen file could not be written. Paging is not affected |
-| `at most 20 signal switches are created; skipped ...` | warn | More than 20 signals have Create HomeKit Switch checked. The named ones get no switch but still page |
+| `at most 20 signal switches are created; skipped ...` | warn | More than 20 signals have Create HomeKit Switch checked. The named ones get no switch but still page. If one of them had a switch, it is kept but shows No Response, and its signal follows the plugin |
 | `alert leak: name #1 Leak is not a valid HomeKit name; using 1 Leak` | warn | A name HomeKit would refuse, fixed. Optional names log `maintenance.name ...` and the like |
 | `signals.homebridge-example.allow is not true or false; held until fixed (nothing is sent or removed)` | warn | A `signals` entry that leaves unknown whether the plugin may page. The startup report adds `Signals from homebridge-example held until its entry is fixed` |
 | `signals.homebridge-example.signals.door.switch is not true or false; the signal still pages, and its switch is kept as it is until fixed` | warn | A signal's settings that cannot be read. The startup report adds `Signal switch of homebridge-example/door kept as it is until its entry is fixed` |
@@ -354,11 +364,11 @@ With `options.structuredLogs`, each report is also logged as one JSON line for l
 7. **`PagerDuty is not reachable`, `PagerDuty is rate limiting events` or `PagerDuty refused the request`.** The plugin retries on its own, and logs one line when PagerDuty answers again. A refused request that keeps coming back usually means a proxy or network filter is blocking `events.pagerduty.com`.
 8. **The delivery sensor is open.** Pages are not going out. The log shows a rejected event or an unreachable PagerDuty, or says that the signal store has been unreadable for 5 minutes.
 9. **An EU account.** Set `region` to `eu`. PagerDuty forwards EU keys sent to the US host, but recommends the EU host.
-10. **A switch disappeared.** Its alert `id` or level `severity` changed, which makes it a new switch. Names can change freely.
-11. **An incident stays open after the switch turned off.** Check the log for `resolve sent`. If it is there, a PagerDuty maintenance window probably dropped the resolve, or the key changed since the trigger. Resolve the incident in PagerDuty.
+10. **A switch disappeared.** Its alert `id` or level `severity` changed, which makes it a new switch. Names can change freely. If a switch shows No Response instead, look for `held` or `kept` in the log.
+11. **An incident stays open after the switch turned off.** Check the log for `resolve sent`. If it is there, a PagerDuty maintenance window probably dropped the resolve, or the key changed since the trigger. Resolve the incident in PagerDuty. If the alert belongs to a signal, the plugin that wrote it may be gone: a signal stays active until its plugin clears it, so turn off **Allow this plugin to page** for it, and its alerts resolve.
 12. **The severity went down in HomeKit but not in PagerDuty.** PagerDuty never lowers an alert's severity.
 13. **No one was notified for a severity raise.** Either the incident was acknowledged, or both severities have the same urgency: `info` and `warning` are both low, and `error` and `critical` are both high.
-14. **`the integration key changed while ... were open`.** Resolve the named alerts in PagerDuty. The plugin cannot.
+14. **`the integration key changed while ... open`.** Resolve the named alerts in PagerDuty. The plugin cannot.
 15. **`saved state could not be loaded`.** The platform stopped rather than starting empty and losing track of open alerts. Check the permissions on the `homebridge-pagerduty` directory and the `state.json` inside it.
 16. **A plugin writes signals but nothing pages.** Check **Allow this plugin to page** for it under Plugin Signals, and check that its signals have Page for this signal turned on. The log names any plugin that writes signals but is not allowed.
 17. **A plugin does not appear under Plugin Signals.** It appears only after it has written to the store and this plugin has restarted. Turn on PagerDuty support in the other plugin, restart Homebridge, then reopen the settings.

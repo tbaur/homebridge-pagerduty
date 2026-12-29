@@ -8,7 +8,7 @@
  * has not allowed must never get settings back.
  */
 
-import { allowedPlugins, requestedSignalSwitches, signalSettings, signalSwitches } from '../../../src/signals/config'
+import { allowedPlugins, isSwitchAccessoryKept, isSwitchHeld, noHeldSignals, requestedSignalSwitches, signalSettings, signalSwitches } from '../../../src/signals/config'
 import { allowedPlugin, signal } from '../../helpers/config'
 
 const config = {
@@ -43,5 +43,21 @@ describe('signal lookups', () => {
     expect(signalSwitches(config).map((entry) => entry.signal)).toEqual(['door'])
     expect(requestedSignalSwitches(many)).toHaveLength(25)
     expect(signalSwitches(many)).toHaveLength(20)
+  })
+
+  it('keeps the accessory of a switch past the cap, but does not hold its signal to it', () => {
+    const many = {
+      signalPlugins: [allowedPlugin('homebridge-example', Array.from({ length: 21 }, (_unused, index) => signal({ signal: `s${index}`, switch: true })))],
+      heldSignals: noHeldSignals(),
+    }
+
+    expect(isSwitchAccessoryKept(many, 'homebridge-example/s19')).toBe(false)
+    expect(isSwitchAccessoryKept(many, 'homebridge-example/s20')).toBe(true)
+    expect(isSwitchAccessoryKept(many, 'homebridge-example/unlisted')).toBe(false)
+    expect(isSwitchHeld(many, 'homebridge-example/s20')).toBe(false)
+
+    const held = { ...many, heldSignals: { ...noHeldSignals(), plugins: ['homebridge-example'] } }
+    expect(isSwitchHeld(held, 'homebridge-example/s20')).toBe(true)
+    expect(isSwitchAccessoryKept(held, 'homebridge-example/s19')).toBe(true)
   })
 })

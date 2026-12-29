@@ -18,9 +18,11 @@
  * itself and leaves cached accessories registered, so HomeKit shows No
  * Response instead of losing the rooms built on them. Only a usable config
  * unregisters anything: an alert switch when its alert `id` is removed, and a
- * signal switch when its box is unchecked, its signal is muted, its plugin is
- * no longer allowed, or it falls past the switch cap. A held alert or held
- * signal keeps its accessories.
+ * signal switch when its box is unchecked, its signal is muted or its plugin is
+ * no longer allowed. Whatever is held keeps its accessories: an alert, a signal
+ * or the maintenance switch that could not be read, and a signal switch past
+ * the cap. While anything is held, an accessory that no longer says what it is
+ * stays too, because it may be one of those.
  *
  * It also takes the storage directory's instance lock before it starts, so a
  * second copy of the plugin in another child bridge waits instead of sharing
@@ -38,6 +40,7 @@ const format_1 = require("./diagnostics/format");
 const settings_1 = require("./settings");
 const config_1 = require("./signals/config");
 const schema_1 = require("./signals/schema");
+const desired_1 = require("./state/desired");
 const instance_lock_1 = require("./state/instance-lock");
 const utils_1 = require("./utils");
 /**
@@ -287,14 +290,17 @@ class PagerDutyPlatform {
             handler.stop();
         }
         this.handlers.clear();
-        await this.controller?.stop();
+        // Cleared first, so a write that still arrives is refused, not dropped.
+        const controller = this.controller;
+        this.controller = undefined;
+        await controller?.stop();
         await this.schemaWriter?.flush();
         this.lock?.release();
     }
     /** Keep cached accessories registered, answering No Response. */
     keepRestoredUnavailable() {
         for (const accessory of this.restored.values()) {
-            this.revive(accessory, true);
+            this.keepUnavailable(accessory);
         }
         if (this.restored.size > 0) {
             this.log.warn(`${this.restored.size} cached accessory(ies) inactive`);
@@ -303,9 +309,8 @@ class PagerDutyPlatform {
     /**
      * Bring the registered accessory set in line with configuration.
      *
-     * Accessories of a held alert or a held signal are neither adopted nor
-     * removed: they stay registered and answer No Response until the entry is
-     * fixed.
+     * Held accessories are neither adopted nor removed: they stay registered and
+     * answer No Response until the entry is fixed.
      *
      * Returns which accessories were created and which were renamed, for the
      * startup report.
@@ -318,8 +323,8 @@ class PagerDutyPlatform {
                 continue;
             }
             const context = (0, utils_1.parseAccessoryContext)(accessory.context);
-            if (context !== undefined && isHeld(context, config)) {
-                this.revive(accessory, true);
+            if (context === undefined ? holdsAnything(config) : isHeld(context, config)) {
+                this.keepUnavailable(accessory);
                 continue;
             }
             this.log.info(`removing ${(0, utils_1.forLog)(accessory.displayName)}`);
@@ -365,11 +370,14 @@ class PagerDutyPlatform {
         this.attachHandler(accessory, context, false);
         return isRenamed ? oldName : undefined;
     }
-    /** Attach a handler to a cached accessory without touching its identity. */
-    revive(accessory, unavailable) {
+    /** Make a cached accessory answer No Response, without touching its identity. */
+    keepUnavailable(accessory) {
         const context = (0, utils_1.parseAccessoryContext)(accessory.context);
-        if (context !== undefined) {
-            this.attachHandler(accessory, context, unavailable);
+        if (context === undefined) {
+            (0, devices_1.refuseUnidentified)(this, accessory);
+        }
+        else {
+            this.attachHandler(accessory, context, true);
         }
     }
     attachHandler(accessory, context, unavailable) {
@@ -401,25 +409,35 @@ class PagerDutyPlatform {
     }
     // --- AccessoryHost --------------------------------------------------------------
     isLevelOn(alertId, severity) {
-        return this.controller?.isLevelOn(alertId, severity) ?? false;
+        return this.requireController().isLevelOn(alertId, severity);
     }
     setLevel(alertId, severity, on) {
-        this.controller?.setLevel(alertId, severity, on);
+        this.requireController().setLevel(alertId, severity, on);
     }
     isSignalSwitchOn(signal) {
-        return this.controller?.isSignalSwitchOn(signal) ?? false;
+        return this.requireController().isSignalSwitchOn(signal);
     }
     setSignalSwitch(signal, on) {
-        this.controller?.setSignalSwitch(signal, on);
+        this.requireController().setSignalSwitch(signal, on);
     }
     isMaintenanceOn() {
-        return this.controller?.isMaintenanceOn() ?? false;
+        return this.requireController().isMaintenanceOn();
     }
     setMaintenance(on) {
-        this.controller?.setMaintenance(on);
+        this.requireController().setMaintenance(on);
     }
     isDeliveryFault() {
-        return this.controller?.isDeliveryFault() ?? false;
+        return this.requireController().isDeliveryFault();
+    }
+    /**
+     * The running controller. While this instance stops or steps back there is
+     * none, and the switches still have their usual handlers for a moment.
+     */
+    requireController() {
+        if (this.controller === undefined) {
+            throw (0, devices_1.noResponse)(this.api);
+        }
+        return this.controller;
     }
     // --- Diagnostics -----------------------------------------------------------------
     gauges() {
@@ -483,12 +501,21 @@ function describeHolder(holder) {
         ? `pid ${holder.pid}`
         : `pid ${holder.pid} on ${(0, utils_1.forLog)(holder.host)}`;
 }
-/** True for an accessory of a held alert or a held signal. */
+/** True for an accessory of something held: an alert, a signal or the maintenance switch. */
 function isHeld(context, config) {
-    if (context.alertId !== undefined) {
-        return config.heldAlertIds.includes(context.alertId);
+    if (context.kind === 'maintenance') {
+        return config.heldMaintenance;
     }
-    return context.signal !== undefined && (0, config_1.isSwitchHeld)(config, (0, schema_1.signalRefKey)(context.signal));
+    if (context.alertId !== undefined) {
+        return (0, desired_1.isAlertHeld)(config, context.alertId);
+    }
+    return context.signal !== undefined && (0, config_1.isSwitchAccessoryKept)(config, (0, schema_1.signalRefKey)(context.signal));
+}
+/** True while {@link isHeld} could be true for some accessory. */
+function holdsAnything(config) {
+    const { all, plugins, switches } = config.heldSignals;
+    return config.heldMaintenance || config.holdsUnlistedAlerts || all
+        || [config.heldAlertIds, plugins, switches.plugins, switches.signals, (0, config_1.signalSwitchesPastCap)(config)].some((held) => held.length > 0);
 }
 /** `parseAccessoryContext` guarantees the identity fields for its kind. */
 function createHandler(init, context) {

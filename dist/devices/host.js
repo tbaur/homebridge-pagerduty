@@ -17,3 +17,8 @@
  * HomeKit write never waits on PagerDuty.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.noResponse = noResponse;
+/** The error that makes the Home app show No Response. A write handler has to throw it: HAP-NodeJS takes any return as success. */
+function noResponse({ hap }) {
+    return new hap.HapStatusError(hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE);
+}

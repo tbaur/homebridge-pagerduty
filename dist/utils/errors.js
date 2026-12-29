@@ -85,11 +85,18 @@ class ProtocolError extends Error {
     }
 }
 exports.ProtocolError = ProtocolError;
-/** Raised when PagerDuty could not be reached at all. */
+/** Raised when no complete answer came back from PagerDuty. */
 class ConnectionError extends Error {
+    /**
+     * True only when the request certainly never left, because no connection was
+     * made. Otherwise PagerDuty may have taken the event and only the answer was
+     * lost.
+     */
+    notSent;
     constructor(message, options) {
         super(message, options);
         this.name = 'ConnectionError';
+        this.notSent = options?.notSent === true;
     }
 }
 exports.ConnectionError = ConnectionError;

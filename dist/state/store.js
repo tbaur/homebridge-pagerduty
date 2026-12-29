@@ -307,7 +307,8 @@ function everyValue(value, check) {
  *
  * One malformed record makes the whole file corrupt. Dropping just that record
  * would quietly forget an open alert; treating the file as corrupt instead
- * triggers the resolve sweep, which is safe.
+ * triggers the resolve sweep, which is safe. The two fields that say nothing
+ * about an alert are dropped on their own instead.
  */
 function parseState(raw) {
     let parsed;
@@ -320,8 +321,20 @@ function parseState(raw) {
     if (isRecord(parsed)) {
         // Files written before signal switches existed have no `switches`.
         parsed.switches ??= {};
+        if (!isStoreFile(parsed.signalStore)) {
+            delete parsed.signalStore;
+        }
+        if (!isFaultCauses(parsed.faultCauses)) {
+            delete parsed.faultCauses;
+        }
     }
     return isPersistedState(parsed) ? parsed : undefined;
+}
+function isStoreFile(value) {
+    return isRecord(value) && isTime(value.ino) && isTimeOrNull(value.bornAt);
+}
+function isFaultCauses(value) {
+    return Array.isArray(value) && value.every((cause) => model_1.LASTING_CAUSES.includes(cause));
 }
 /** Every field of a state this version reads, checked. */
 function isPersistedState(value) {
@@ -339,7 +352,8 @@ function isPersistedState(value) {
         && everyValue(value.switches, isLevelState)
         && everyValue(value.alerts, (entry) => isTimeOrNull(entry.resolveAt))
         && everyValue(value.rowsSeen, (entry) => typeof entry.active === 'boolean'
-            && (0, types_1.isSeverity)(entry.severity) && typeof entry.summary === 'string' && isTime(entry.changedAt))
+            && (0, types_1.isSeverity)(entry.severity) && typeof entry.summary === 'string' && isTime(entry.changedAt)
+            && (entry.unwritten === undefined || entry.unwritten === true))
         && everyValue(value.delivered, (entry) => typeof entry.dedupKey === 'string'
             && (0, types_1.isSeverity)(entry.severity) && isTime(entry.openedAt)
             && (entry.summary === undefined || typeof entry.summary === 'string')

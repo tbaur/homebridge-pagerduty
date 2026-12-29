@@ -56,6 +56,17 @@ class AlertController {
     /** Damped targets already named in the log. */
     dampedWarned = new Set();
     outageGapKeys = new Set();
+    /** The target the request in flight noted as "may be open", if it was the one to note it. */
+    notedInFlight;
+    ownDeadlines = { alerts: new Set(), maintenance: false };
+    /** The clock less the time this process has run, which changes when the clock is corrected. */
+    clockOffset = 0;
+    /**
+     * How long to wait for each plugin that has not written its active signals
+     * again since the store file was lost, in time this process has run. In
+     * memory only: a restart starts each plugin too, which then needs its time.
+     */
+    lostSignalWaits = new Map();
     state;
     plan = EMPTY_PLAN;
     fault = false;
@@ -94,6 +105,7 @@ class AlertController {
             post: (action) => this.post(action),
             onDelivered: (action) => this.recordDelivered(action),
             onRejected: (action, reason) => this.recordRejected(action, reason),
+            onNotAccepted: (action) => this.dropNoteInFlight(action),
             countSuperseded: (keys) => this.countSuperseded(keys),
             log: this.log,
             now: this.now,
@@ -111,9 +123,11 @@ class AlertController {
      * itself.
      */
     start() {
+        this.clockOffset = this.now() - performance.now();
         const loaded = this.store.load();
         const state = loaded.state;
         this.state = state;
+        this.health.carryOver(state.faultCauses ?? []);
         this.warnAboutKeyChange((0, mutations_1.applyKeyChange)(state, (0, store_1.fingerprintRoutingKey)(this.config.routingKey)));
         if (loaded.outcome === 'corrupt') {
             this.sweepClosedAlerts();
@@ -126,7 +140,7 @@ class AlertController {
             held: (refKey) => (0, config_1.isSwitchHeld)(this.config, refKey),
         });
         this.forgetRemovedAlerts();
-        if (state.maintenance.on && !this.config.maintenance.switch) {
+        if (state.maintenance.on && !this.config.maintenance.switch && !this.config.heldMaintenance) {
             (0, mutations_1.applyMaintenance)(state, { on: false, at: this.now(), maxMinutes: this.config.maintenance.maxMinutes });
             this.log.info('maintenance ended: maintenance.switch is off in config');
         }
@@ -135,11 +149,13 @@ class AlertController {
             // maintenance would hold every new page until someone turned it off.
             const { maxMinutes } = this.config.maintenance;
             state.maintenance.until = this.now() + maxMinutes * 60_000;
+            this.ownDeadlines.maintenance = true;
             this.log.warn(`maintenance had no end time; it now turns itself off in ${maxMinutes} min`);
         }
         this.handleDeadlines();
         this.persist();
         this.startSignals();
+        this.warnAboutOldSignals();
         // Also wakes the sender, so a sender that stopped on an unexpected error
         // starts again without waiting for the next change.
         this.timers.health = setInterval(() => {
@@ -159,6 +175,10 @@ class AlertController {
      */
     async stop(options = {}) {
         this.stopped = true;
+        if (this.started && options.yieldState !== true) {
+            // The next start takes every saved deadline as set by a clock that was right.
+            this.followClock();
+        }
         clearTimeout(this.timers.deadline);
         clearInterval(this.timers.poll);
         clearInterval(this.timers.health);
@@ -184,8 +204,12 @@ class AlertController {
         }
         const state = this.requireState();
         const wasOn = state.levels[(0, model_1.levelKey)(alertId, severity)]?.on === true;
+        this.followClock();
         if (!(0, mutations_1.applyLevelWrite)(state, alert, { severity, on, at: this.now() })) {
             return;
+        }
+        if (on) {
+            this.ownDeadlines.alerts.add(alertId);
         }
         if (wasOn !== on) {
             this.log.info(`${(0, redact_1.forLog)(levelName(alert, severity))}: switched ${on ? 'on' : 'off'}`);
@@ -202,9 +226,11 @@ class AlertController {
             return;
         }
         const { maxMinutes } = this.config.maintenance;
+        this.followClock();
         if (!(0, mutations_1.applyMaintenance)(this.requireState(), { on, at: this.now(), maxMinutes })) {
             return;
         }
+        this.ownDeadlines.maintenance = true;
         this.log.info(on
             ? `maintenance on: new pages are held for up to ${maxMinutes} min; resolves still go out`
             : 'maintenance off: sending anything still active');
@@ -304,12 +330,38 @@ class AlertController {
             return Promise.resolve({ status: 202, body: '', headers: {} });
         }
         const body = (0, events_1.buildEvent)(action, { routingKey: this.config.routingKey, source: this.config.source });
+        this.noteMaybeOpen(action);
         return (this.options.post ?? http_1.postJson)(settings_1.EVENTS_URLS[this.config.region], body, {
             connectTimeoutMs: settings_1.CONNECT_TIMEOUT_MS,
             totalTimeoutMs: settings_1.REQUEST_TIMEOUT_MS,
             maxBytes: settings_1.MAX_RESPONSE_BYTES,
             signal: this.abort.signal,
         });
+    }
+    /**
+     * From here on PagerDuty may have the alert open, whatever becomes of the
+     * answer, so the state says so before the request goes out. The page does
+     * not wait for the disk: a slow or full disk must not hold it up, and the
+     * write is queued ahead of a round trip that takes longer.
+     */
+    noteMaybeOpen(action) {
+        this.notedInFlight = undefined;
+        if (action.kind === 'trigger' && (0, mutations_1.markMaybeOpen)(this.requireState(), action, this.now())) {
+            this.notedInFlight = action.key;
+            this.persist();
+        }
+    }
+    /**
+     * PagerDuty certainly did not take this trigger, so it owes no resolve. A
+     * note that was there before this request stays: it speaks for an earlier
+     * one. Not saved on its own, because until the next change is saved the file
+     * only owes a resolve that PagerDuty ignores.
+     */
+    dropNoteInFlight(action) {
+        if (this.notedInFlight === action.key) {
+            delete this.requireState().delivered[action.key];
+        }
+        this.notedInFlight = undefined;
     }
     /** Record what was *sent*, never the desired state at the moment the answer arrives. */
     recordDelivered(action) {
@@ -332,19 +384,23 @@ class AlertController {
         this.notify();
     }
     recordRejected(action, reason) {
+        this.dropNoteInFlight(action);
         this.requireState().rejected[action.key] = { desiredHash: action.hash, at: this.now(), reason };
         this.log.warn(`${(0, redact_1.forLog)(action.label)}: PagerDuty rejected the ${action.kind}: ${reason}. Not retried until the alert changes`);
         this.persist();
         this.reconcileNow();
         this.notify();
     }
-    /** Alerts that had an unsent trigger during the outage and are now closed with nothing delivered. */
+    /**
+     * Alerts that had an unsent trigger during the outage and are now closed.
+     * One that may have been delivered still has its record here, and is left out.
+     */
     countSuperseded(keys) {
         const state = this.requireState();
         const desired = (0, desired_1.computeDesired)(this.config, state);
         let count = 0;
         for (const key of new Set([...keys, ...this.outageGapKeys])) {
-            if (desired.get(key)?.open !== true && (0, model_1.acceptedRecord)(state.delivered[key]) === undefined) {
+            if (desired.get(key)?.open !== true && state.delivered[key] === undefined) {
                 count += 1;
             }
         }
@@ -404,7 +460,29 @@ class AlertController {
         }
     }
     // --- Timers --------------------------------------------------------------------
+    /**
+     * Notice a correction of the clock, and move the deadlines that were set
+     * before it in this run. A board with no clock chip starts hours behind, so
+     * without this a timer set before the correction would end at once, and
+     * resolve an alert whose condition is still there. Called before a deadline
+     * is checked or set, so a new one is never moved by an older correction.
+     *
+     * A host that was suspended can look the same. Its timers then count only the
+     * time awake, because a late resolve does less harm than an early one.
+     */
+    followClock() {
+        const offset = this.now() - performance.now();
+        const jump = Math.round(offset - this.clockOffset);
+        if (Math.abs(jump) < settings_1.CLOCK_JUMP_MS) {
+            return;
+        }
+        this.clockOffset = offset;
+        if ((0, mutations_1.shiftDeadlines)(this.requireState(), this.ownDeadlines, jump)) {
+            this.persist();
+        }
+    }
     handleDeadlines() {
+        this.followClock();
         const state = this.requireState();
         const now = this.now();
         let changed = false;
@@ -436,18 +514,22 @@ class AlertController {
         if (deadline === undefined || this.stopped) {
             return;
         }
-        // setTimeout overflows past 2^31-1 ms and fires at once; re-arm instead.
-        const delay = Math.min(Math.max(0, deadline - this.now()), 2_147_483_647);
+        // The deadline is a time of day and a timer is not, so look again often: the
+        // clock may be corrected meanwhile. This also keeps the delay far below
+        // 2^31-1 ms, past which setTimeout fires at once.
+        const delay = Math.min(Math.max(0, deadline - this.now()), settings_1.DEADLINE_CHECK_MS);
         this.timers.deadline = setTimeout(() => this.handleDeadlines(), delay);
         this.timers.deadline.unref();
     }
     // --- Delivery sensor -------------------------------------------------------------
     updateFault() {
-        const report = faultReportFor(this.health.causes({
+        const causes = this.health.causes({
             plan: this.plan,
             now: this.now(),
             storeUnreadableSince: this.storeUnreadableSince,
-        }));
+        });
+        this.saveFaultCauses(causes);
+        const report = faultReportFor(causes);
         const fault = report !== 'none';
         if (fault === this.fault && report === this.faultReport) {
             return;
@@ -456,6 +538,21 @@ class AlertController {
         this.fault = fault;
         this.faultReport = report;
         this.notify();
+    }
+    /** Remember what has the sensor open, so a restart does not close it before a page has gone out. */
+    saveFaultCauses(causes) {
+        const state = this.requireState();
+        const lasting = model_1.LASTING_CAUSES.filter((cause) => causes.includes(cause));
+        if (lasting.join() === (state.faultCauses ?? []).join()) {
+            return;
+        }
+        if (lasting.length > 0) {
+            state.faultCauses = lasting;
+        }
+        else {
+            delete state.faultCauses;
+        }
+        this.persist();
     }
     /**
      * One line per change, logged here rather than by the sensor, so it appears
@@ -541,7 +638,9 @@ class AlertController {
         if (result.kind === 'rows') {
             this.updateCatalog(result.catalog);
             this.applySignalRows(result);
+            this.waitForLostSignals(result);
         }
+        this.endLostSignals();
     }
     updateCatalog(catalog) {
         this.catalog = catalog;
@@ -581,13 +680,22 @@ class AlertController {
             }
         }
         const state = this.requireState();
+        const { isNewStore, hasStoreChanged } = this.noteStoreFile(result);
         const applied = (0, mutations_1.applyRows)(state, {
             rows: result.rows,
             complete: result.complete,
             allowed: this.allowed,
             switches: this.drivenSwitches(state),
             now: this.now(),
+            isNewStore,
         });
+        if (isNewStore) {
+            this.lostSignalWaits.clear();
+            const kept = Object.values(state.rowsSeen).filter((seen) => seen.unwritten === true).length;
+            if (kept > 0) {
+                this.log.info(`signal store: the file is new; ${kept} active signal(s) stay as they were while waiting for their plugins to write them again`);
+            }
+        }
         this.reportBadClocks(applied.timeOutOfRange);
         const swept = this.pendingRowSweep && this.sweepClosedRows();
         this.pendingRowSweep = false;
@@ -598,8 +706,10 @@ class AlertController {
         // switch stays put and the open alert still gets the new title. Its write
         // waits a little, so a writer that rewords a summary often costs one
         // write, not one per poll; a page or resolve it causes still writes at once.
-        if (applied.dirty || swept) {
-            if (applied.changed.length === 0 && !swept) {
+        // The store file is saved at once, together with the rows it lacks: on its
+        // own, it would make those rows read as cleared after a crash.
+        if (applied.dirty || swept || hasStoreChanged) {
+            if (applied.changed.length === 0 && !swept && !hasStoreChanged) {
                 this.store.saveSoon(this.requireState());
             }
             else {
@@ -607,6 +717,75 @@ class AlertController {
             }
             this.scheduleDeadline();
             this.kick();
+        }
+    }
+    /**
+     * Remember which file the rows come from. It is a new one when the file was
+     * deleted, or restored from a backup, since the last read. It counts as new
+     * until it has been read whole: before that, a row it seems to lack may only
+     * be unread.
+     */
+    noteStoreFile({ store, complete }) {
+        const state = this.requireState();
+        const known = state.signalStore;
+        if (store === undefined || !complete || (known?.ino === store.ino && known.bornAt === store.bornAt)) {
+            return { isNewStore: false, hasStoreChanged: false };
+        }
+        state.signalStore = store;
+        return { isNewStore: known !== undefined && !(0, model_1.isSameStoreFile)(known, store), hasStoreChanged: true };
+    }
+    /**
+     * Decide how long to wait for each plugin whose active signals are not in a
+     * new store file. Deleting a row that a file never had leaves no trace in it,
+     * so without an end such a signal would stay active for good. The wait is
+     * short once the plugin has written something there, and long until then.
+     */
+    waitForLostSignals(result) {
+        if (!result.complete) {
+            // A signal may have been written again and only be unread.
+            this.lostSignalWaits.clear();
+            return;
+        }
+        const writers = new Set(result.rows.map((row) => row.plugin));
+        for (const plugin of (0, mutations_1.pluginsWithUnwrittenRows)(this.requireState())) {
+            const hasWritten = writers.has(plugin);
+            const wait = this.lostSignalWaits.get(plugin);
+            if (this.allowed.includes(plugin) && (wait === undefined || (hasWritten && !wait.hasWritten))) {
+                const waitMs = hasWritten ? settings_1.LOST_SIGNAL_GRACE_MS : settings_1.LOST_SIGNAL_LIMIT_MS;
+                this.lostSignalWaits.set(plugin, { hasWritten, endsAt: performance.now() + waitMs });
+            }
+        }
+    }
+    /** Count signals as cleared once the wait for their plugin is over. Only after a poll that could read the store. */
+    endLostSignals() {
+        for (const [plugin, { endsAt }] of this.lostSignalWaits) {
+            if (performance.now() < endsAt) {
+                continue;
+            }
+            this.lostSignalWaits.delete(plugin);
+            const state = this.requireState();
+            const cleared = (0, mutations_1.clearUnwrittenRows)(state, plugin, { switches: this.drivenSwitches(state), now: this.now() });
+            if (cleared.length > 0) {
+                this.log.warn(`signal store: ${(0, redact_1.forLog)(plugin)} has not written ${cleared.length} active signal(s) again since the file was lost; `
+                    + `counting as cleared: ${cleared.map(redact_1.forLog).join(', ')}`);
+                this.persist();
+                this.kick();
+            }
+        }
+    }
+    /**
+     * Name each signal that has been open for a long time. A row has no expiry,
+     * so one whose plugin was removed while it was active never clears by itself,
+     * and nothing else would say why its alert stays open.
+     */
+    warnAboutOldSignals() {
+        const now = this.now();
+        for (const target of (0, desired_1.computeDesired)(this.config, this.requireState()).values()) {
+            const age = now - target.changedAt;
+            if (target.key.startsWith(model_1.SIGNAL_TARGET_PREFIX) && target.open && age >= settings_1.LONG_ACTIVE_SIGNAL_MS) {
+                this.log.warn(`signal store: ${(0, redact_1.forLog)(target.label)} has been active for ${formatDays(age)}. If that plugin no longer runs, `
+                    + 'its alert stays open until you turn off Allow this plugin to page for it');
+            }
         }
     }
     /**
@@ -659,11 +838,14 @@ class AlertController {
     }
     // --- Startup housekeeping ------------------------------------------------------------
     warnAboutKeyChange(orphaned) {
-        if (orphaned.length === 0) {
+        const list = (keys, what) => (keys.length === 0
+            ? []
+            : [`${keys.length} alert(s) ${what} open: ${keys.map((key) => (0, redact_1.forLog)(this.labelFor(key))).join(', ')}`]);
+        const parts = [...list(orphaned.open, 'were'), ...list(orphaned.maybeOpen, 'may be')];
+        if (parts.length === 0) {
             return;
         }
-        const names = orphaned.map((key) => (0, redact_1.forLog)(this.labelFor(key))).join(', ');
-        this.log.warn(`the integration key changed while ${orphaned.length} alert(s) were open: ${names}. `
+        this.log.warn(`the integration key changed while ${parts.join('; ')}. `
             + 'PagerDuty ignores a resolve sent on a different key, so resolve these in PagerDuty by hand. '
             + 'Anything still active is being sent on the new key');
     }
@@ -681,7 +863,7 @@ class AlertController {
         for (const alert of this.config.alerts) {
             const target = desired.get((0, model_1.alertTargetKey)(alert.id));
             if (target !== undefined && !target.open && state.delivered[target.key] === undefined) {
-                state.delivered[target.key] = { dedupKey: target.dedupKey, severity: 'info', openedAt: this.now(), swept: true };
+                state.delivered[target.key] = (0, model_1.sweptRecord)(target.dedupKey, this.now());
                 count += 1;
             }
         }
@@ -696,7 +878,7 @@ class AlertController {
         let swept = false;
         for (const target of desired.values()) {
             if (target.key.startsWith(model_1.SIGNAL_TARGET_PREFIX) && !target.open && !target.held && state.delivered[target.key] === undefined) {
-                state.delivered[target.key] = { dedupKey: target.dedupKey, severity: 'info', openedAt: this.now(), swept: true };
+                state.delivered[target.key] = (0, model_1.sweptRecord)(target.dedupKey, this.now());
                 swept = true;
             }
         }
@@ -708,8 +890,9 @@ class AlertController {
      */
     forgetRemovedAlerts() {
         const state = this.requireState();
-        (0, mutations_1.pruneLevels)(state, this.config.alerts, this.config.heldAlertIds);
-        const kept = new Set([...this.alertsById.keys(), ...this.config.heldAlertIds]);
+        const held = (0, desired_1.allHeldAlertIds)(this.config, state);
+        (0, mutations_1.pruneLevels)(state, this.config.alerts, [...held]);
+        const kept = new Set([...this.alertsById.keys(), ...held]);
         for (const id of Object.keys(state.alerts)) {
             if (!kept.has(id)) {
                 delete state.alerts[id];
@@ -743,6 +926,10 @@ class AlertController {
     }
 }
 exports.AlertController = AlertController;
+function formatDays(ms) {
+    const days = Math.floor(ms / (24 * 60 * 60 * 1_000));
+    return days === 1 ? '1 day' : `${days} days`;
+}
 function levelName(alert, severity) {
     return alert.levels.find((level) => level.severity === severity)?.name ?? alert.name;
 }

@@ -124,6 +124,20 @@ export declare const STATE_WRITE_RETRY_MS = 30000;
  * from the store again, and any page or resolve still writes at once.
  */
 export declare const DEFERRED_SAVE_MS = 10000;
+/**
+ * Longest the plugin waits before it looks at the clock again for a resolve
+ * timer or the end of maintenance. Policy. A board with no clock chip starts
+ * near the time it lost power and is corrected once the network is up, and a
+ * single timer for a deadline from an earlier run would then run hours late.
+ */
+export declare const DEADLINE_CHECK_MS = 60000;
+/**
+ * Smallest gap between the clock and the time that really passed that counts
+ * as a correction of the clock. Policy. Less than this does not matter to a
+ * timer of minutes, and moving a deadline writes the state file. A slow drift
+ * counts once it has added up to this.
+ */
+export declare const CLOCK_JUMP_MS = 1000;
 /** How often the delivery sensor is re-evaluated while anything is pending. */
 export declare const DELIVERY_HEALTH_TICK_MS = 5000;
 /**
@@ -169,6 +183,27 @@ export declare const MAX_SIGNAL_TIME_AGE_MS: number;
  * keeps ordinary clock jitter out of the log.
  */
 export declare const SIGNAL_TIME_SKEW_MS = 60000;
+/**
+ * How long a signal has been active before startup names it. Policy. Rows have
+ * no expiry, so a signal whose plugin was removed while it was active stays
+ * active. A real problem is rarely left open for longer than this.
+ */
+export declare const LONG_ACTIVE_SIGNAL_MS: number;
+/**
+ * After the store file was lost, how long an active signal is kept once its
+ * plugin has a row in the new file but not that signal. Policy. A plugin
+ * writes each signal when it learns its state, which can take several polls of
+ * a slow cloud service after a restart. After this, the signal counts as gone.
+ */
+export declare const LOST_SIGNAL_GRACE_MS: number;
+/**
+ * The same while its plugin has written nothing to the new file. Policy. That
+ * says much less, because a plugin may write only when something changes, so
+ * the wait is much longer. It still ends: a signal that stays active for good
+ * would also keep the next real one from paging. Shorter than a day, because
+ * the wait starts again with Homebridge, and some installs restart every night.
+ */
+export declare const LOST_SIGNAL_LIMIT_MS: number;
 /** Plugins shown under Plugin Signals and accepted in `signals`. */
 export declare const MAX_SIGNAL_PLUGINS = 20;
 /** Signals per plugin shown under Plugin Signals and accepted in `signals`. */

@@ -17,15 +17,23 @@
  * - A rejection is outstanding.
  * - The signal store has been unreadable for {@link SIGNAL_STORE_FAULT_AFTER_MS}.
  *
+ * A stall or an unreadable store that had already opened it is carried over a
+ * restart, so the sensor does not report that pages go out before one has.
+ *
  * What it cannot see: a revoked or deleted integration key still gets a `2xx`
  * from PagerDuty, so it looks like successful delivery.
  */
+import type { LastingCause } from '../state/model';
 import type { Plan } from '../state/reconcile';
 /** Why the delivery sensor is open. `rejected` alone means other alerts still send. */
-export type DeliveryFaultCause = 'rejected' | 'stalled' | 'store';
+export type DeliveryFaultCause = 'rejected' | LastingCause;
 /** Tracks how long each sendable gap has existed. */
 export declare class DeliveryHealth {
     private readonly gapSince;
+    /** Causes the last run ended with, each until it is seen to be over. */
+    private readonly carried;
+    /** Keep the causes that had the sensor open when the last run ended. Call before the first plan. */
+    carryOver(causes: readonly LastingCause[]): void;
     /** Fold in the latest plan. Call after every reconcile. */
     observe(plan: Plan, now: number): void;
     /** Why the sensor is open. Empty when it should be closed. */

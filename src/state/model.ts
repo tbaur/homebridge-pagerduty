@@ -33,7 +33,35 @@ export interface RowSeen {
   severity: Severity
   summary: string
   changedAt: number
+  /**
+   * The row is not in the current store file, because the file it was read from
+   * was lost or replaced. Its plugin has not written it again yet, so its
+   * absence does not say that the condition cleared. The controller stops
+   * waiting for the plugin after a while and then counts it as cleared.
+   */
+  unwritten?: true
 }
+
+/**
+ * Which file the signal store was at the last read. An inode number can be used
+ * again after a delete, so the time the file was created counts too. That is
+ * null where the file system does not keep it.
+ */
+export interface StoreFile {
+  ino: number
+  bornAt: number | null
+}
+
+/** True unless the two are known to be different files. */
+export function isSameStoreFile(a: StoreFile, b: StoreFile): boolean {
+  return a.ino === b.ino && (a.bornAt === null || b.bornAt === null || a.bornAt === b.bornAt)
+}
+
+/** Why the delivery sensor is open, apart from a rejection, which has its own record. */
+export const LASTING_CAUSES = ['store', 'stalled'] as const
+
+/** @see LASTING_CAUSES */
+export type LastingCause = (typeof LASTING_CAUSES)[number]
 
 /** What PagerDuty accepted for one target. Present only while it is open there. */
 export interface DeliveredRecord {
@@ -47,11 +75,24 @@ export interface DeliveredRecord {
    */
   summary?: string
   /**
-   * A placeholder written after a lost state file, so that an alert which may
-   * be open gets a resolve. PagerDuty accepted nothing recorded here, so while
-   * the alert should be open it still gets its trigger.
+   * A placeholder for an alert that may be open: after a lost state file, and
+   * from just before a trigger is sent until PagerDuty answers it. If the
+   * answer never comes, the alert gets a resolve once it closes. PagerDuty
+   * confirmed nothing recorded here, so while the alert should be open it
+   * still gets its trigger.
    */
   swept?: true
+}
+
+/**
+ * The placeholder for an alert that may be open.
+ *
+ * A release before 2.3.0 does not know `swept` and reads this as a delivery.
+ * The lowest severity and a summary that matches nothing make it send the page
+ * anyway, as a raise or a new title.
+ */
+export function sweptRecord(dedupKey: string, at: number): DeliveredRecord {
+  return { dedupKey, severity: SEVERITIES[0], openedAt: at, summary: '', swept: true }
 }
 
 /** The record of what PagerDuty accepted, or undefined for none or for a sweep placeholder. */
@@ -88,6 +129,10 @@ export interface PersistedState {
   delivered: Record<string, DeliveredRecord>
   /** Same keys as `delivered`. */
   rejected: Record<string, RejectedRecord>
+  /** The store file that `rowsSeen` was read from. Absent until the first read. */
+  signalStore?: StoreFile
+  /** What has the delivery sensor open, so a restart does not close it for a while. Absent while nothing has. */
+  faultCauses?: LastingCause[]
 }
 
 /** A state with nothing in it: first run, or after a corrupt file. */
@@ -115,9 +160,12 @@ export function levelKey(alertId: string, severity: Severity): string {
   return `${alertId}:${severity}`
 }
 
+/** What an alert's target key starts with, before its id. */
+export const ALERT_TARGET_PREFIX = 'alert:'
+
 /** Target key for a configured alert. */
 export function alertTargetKey(alertId: string): string {
-  return `alert:${alertId}`
+  return `${ALERT_TARGET_PREFIX}${alertId}`
 }
 
 /** What a signal's target key starts with, before `<plugin>/<signal>`. */

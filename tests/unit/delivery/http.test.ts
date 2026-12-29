@@ -220,6 +220,7 @@ describe('limits', () => {
     const failure = await pending.catch((error: unknown) => error)
 
     expect((failure as Error).message).toBe('connect timed out after 80ms')
+    expect((failure as ConnectionError).notSent).toBe(true)
     expect(fake.destroy).toHaveBeenCalled()
   })
 
@@ -271,7 +272,9 @@ describe('limits', () => {
     await arrived
     jest.advanceTimersByTime(30_000)
 
-    expect((await pending.catch((error: unknown) => error) as Error).message).toBe('request timed out after 30000ms')
+    const failure = await pending.catch((error: unknown) => error) as ConnectionError
+    expect(failure.message).toBe('request timed out after 30000ms')
+    expect(failure.notSent).toBe(false)
   })
 })
 
@@ -282,6 +285,7 @@ describe('cancellation', () => {
     const failure = await postJson(`${origin}/v2/enqueue`, {}, requestOptions({ signal: AbortSignal.abort() })).catch((error: unknown) => error)
 
     expect((failure as Error).message).toBe('request aborted before it started')
+    expect((failure as ConnectionError).notSent).toBe(true)
     expect(requested).not.toHaveBeenCalled()
   })
 
@@ -294,7 +298,9 @@ describe('cancellation', () => {
     await arrived
     controller.abort()
 
-    expect((await pending.catch((error: unknown) => error) as Error).message).toBe('request aborted')
+    const failure = await pending.catch((error: unknown) => error) as ConnectionError
+    expect(failure.message).toBe('request aborted')
+    expect(failure.notSent).toBe(false)
   })
 
   it('lets go of the abort signal once the answer has arrived', async () => {
@@ -320,6 +326,7 @@ describe('when the connection fails', () => {
     const failure = await postJson(`${origin}/v2/enqueue`, {}, requestOptions()).catch((error: unknown) => error)
 
     expect(failure).toBeInstanceOf(ConnectionError)
+    expect((failure as ConnectionError).notSent).toBe(false)
   })
 
   it('keeps the URL and the body out of everything it raises', async () => {
@@ -335,6 +342,7 @@ describe('when the connection fails', () => {
     failures.push(await postJson(`${origin}/v2/enqueue`, body, requestOptions({ maxBytes: 32 })).catch((error: unknown) => error))
 
     expect((failures[0] as Error).message).toBe('request failed')
+    expect((failures[0] as ConnectionError).notSent).toBe(true)
     expect(chainOf(failures[0])).toContain('ECONNREFUSED')
     for (const failure of failures) {
       expect(chainOf(failure)).not.toContain(FAKE_ROUTING_KEY)

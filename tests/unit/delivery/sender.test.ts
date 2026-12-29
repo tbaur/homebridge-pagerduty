@@ -12,6 +12,7 @@
 import type { HttpResponse } from '../../../src/delivery/http'
 import { equalJitterDelayMs, Sender, type SenderDeps } from '../../../src/delivery/sender'
 import type { Action, TriggerAction } from '../../../src/state/reconcile'
+import { ConnectionError } from '../../../src/utils/errors'
 import { fakeLogger, type RecordingLogger } from '../../helpers/hap'
 import { ManualSleeps } from '../../helpers/sleeps'
 import { accepted, settle, status } from '../../helpers/transport'
@@ -37,6 +38,7 @@ interface Harness {
   queue: Action[]
   delivered: string[]
   rejected: string[]
+  notAccepted: string[]
   requests: boolean[]
   answers: (HttpResponse | Error)[]
   clock: { now: number }
@@ -54,6 +56,7 @@ function harness(overrides: Partial<SenderDeps> = {}): Harness {
     queue: [],
     delivered: [],
     rejected: [],
+    notAccepted: [],
     requests: [],
     answers: [],
     superseded: { keys: [], count: 0 },
@@ -73,6 +76,7 @@ function harness(overrides: Partial<SenderDeps> = {}): Harness {
       h.rejected.push(`${action.key} ${reason}`)
       h.queue.shift()
     },
+    onNotAccepted: (action) => h.notAccepted.push(action.key),
     countSuperseded: (keys) => {
       h.superseded.keys.push([...keys])
       return h.superseded.count
@@ -227,6 +231,26 @@ describe('Sender', () => {
     expect(h.log.lines('info')).toContain('PagerDuty recovered after 1 min')
   })
 
+  it.each<[string, HttpResponse | Error, boolean]>([
+    ['a request that never left', new ConnectionError('connect timed out', { notSent: true }), true],
+    ['a rate limit', status(429), true],
+    ['a refusal from something in front of PagerDuty', status(403), true],
+    ['a lost answer', new ConnectionError('request timed out'), false],
+    ['an error it does not know', new Error('socket hang up'), false],
+    ['a server error', status(503), false],
+  ])('tells the controller whether %s leaves an event PagerDuty may have taken', async (_name, answer, isCertain) => {
+    const h = harness()
+    h.queue.push(trigger('a'))
+    h.answers.push(answer)
+
+    h.sender.wake()
+    await settle()
+
+    expect(h.notAccepted).toEqual(isCertain ? ['a'] : [])
+    expect(h.sleeps.delays).toHaveLength(1)
+    await h.sender.stop()
+  })
+
   it('says nothing and counts nothing when shutdown aborts the request in flight', async () => {
     const h = harness()
     let abort: (error: Error) => void = () => undefined
@@ -237,6 +261,7 @@ describe('Sender', () => {
       }),
       onDelivered: () => undefined,
       onRejected: () => undefined,
+      onNotAccepted: () => undefined,
       countSuperseded: () => 0,
       onRequest: (_duration, ok) => h.requests.push(ok),
       log: h.log,
@@ -284,6 +309,7 @@ describe('Sender', () => {
         h.queue.shift()
       },
       onRejected: () => undefined,
+      onNotAccepted: () => undefined,
       countSuperseded: () => 0,
       log: h.log,
       sleep: h.sleeps.sleep,
@@ -319,6 +345,7 @@ describe('Sender', () => {
       post: () => Promise.resolve(accepted()),
       onDelivered: () => undefined,
       onRejected: () => undefined,
+      onNotAccepted: () => undefined,
       countSuperseded: () => 0,
       log: h.log,
     })
@@ -376,6 +403,7 @@ describe('Sender', () => {
       post: () => Promise.resolve(accepted()),
       onDelivered: () => undefined,
       onRejected: () => undefined,
+      onNotAccepted: () => undefined,
       countSuperseded: () => 0,
       log,
     })

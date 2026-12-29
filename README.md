@@ -17,7 +17,7 @@
 - **Delivery sensor.** A contact sensor that opens when a page is not going out, so the Home app can tell you. The log says whether one event was rejected or paging has stopped.
 - **Resolve timer,** for a condition with no natural end.
 - **Pages from other plugins.** Another Homebridge plugin can page directly, with no automation, through a small local [signal store](docs/SIGNALS.md). Each plugin appears in the settings by itself and pages only after you allow it. You can change each signal's PagerDuty message and severity, or give it a HomeKit switch.
-- **Restarts and outages lose nothing.** After an outage, the plugin sends the current state, not a backlog.
+- **Survives restarts and outages.** When PagerDuty answers again, the plugin sends every alert that is still active and every resolve that was waiting. It sends the current state, not a backlog, so an alert that starts and ends while PagerDuty cannot be reached is not sent.
 - **No analytics and no runtime dependencies.** The only network destination is your PagerDuty service.
 
 The [detailed documentation](docs/README-DETAILED.md) describes every accessory, setting and log line.

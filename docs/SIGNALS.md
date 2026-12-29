@@ -55,6 +55,7 @@ A signal that an allowed plugin starts writing after you saved the settings page
 - While a signal is active, its PagerDuty alert is open. When it clears, the alert resolves. A new summary or severity while it stays active updates that alert. A write that changes only `updated_at` does not.
 - While the maintenance switch is on, new pages are held unless the signal has Page During Maintenance. If the signal is still active when maintenance ends, the page is sent then.
 - If you turn off Page for this signal, or uncheck Allow this plugin to page, anything it had open resolves.
+- If you remove or disable a plugin while one of its signals is active, nothing clears that signal, and its alert stays open. Turn off Allow this plugin to page to resolve it. At startup, the log names each signal that has been active for a day or more.
 - If a signal [flaps](README-DETAILED.md#flapping), its next new page or title update waits until that slows down, and then its current state is sent. A higher severity and a resolve always go out at once. This stops one flapping condition from delaying everyone else's pages.
 - If a hand edit leaves a plugin's settings unreadable, such as `"allow": "true"` in quotes, its signals are held: nothing they had open resolves, their switches stay, and nothing is sent for them until the setting is fixed. If only one signal's settings are unreadable, that signal keeps paging, and only its switch is kept as it is. `null` counts as not set. The log names each entry.
 
@@ -65,6 +66,7 @@ A signal switch shows the signal in the Home app, and lets you test it.
 - The switch is on while the signal is active, and turns off when it clears.
 - Turning the switch on by hand pages with the signal's settings. Turning it off resolves the alert. If the plugin has not written the signal yet, the severity shows as Critical, and a page by hand is sent as `critical`.
 - Whichever changed last wins. A person can flip the switch, and it stays that way until the plugin next changes the signal.
+- Up to 20 signal switches work. If you check more, a switch that already exists is never removed for it: one past the limit shows No Response until you uncheck another. Its signal still pages, and follows the plugin, whatever the switch was set to by hand.
 
 ### What allowing a plugin protects against
 
@@ -155,7 +157,7 @@ What your plugin does:
 3. **Write only rows whose `plugin` is your own package name.**
 4. **Write each signal as soon as you know its state,** at startup or later, active or not. Never write `active = 0` as a placeholder before you know: that resolves a page that is still needed, and the next write opens a new one. If your signal names include a device, resolve the signals of devices that are gone once you know every device. The module in [SIGNALS-AGENT.md](SIGNALS-AGENT.md) does that with `clearExcept`.
 5. **When a condition changes, insert or update its row,** and set `updated_at` on every write. A new `summary` or `severity` while `active` stays `1` updates the open PagerDuty alert. A write that changes only `updated_at` does not.
-6. **To clear a condition, write `active = 0`.** Deleting the row also clears it.
+6. **To clear a condition, write `active = 0`.** Deleting the row also clears it, but only if this plugin has read that row from the file before: see [a lost file](#how-this-plugin-reads-your-rows). A row has no expiry, so clear your signals when the user turns signal support off in your plugin.
 7. **Write when something changes, not on a timer,** and at most once per second for each signal.
 
 ### Code to copy
@@ -186,6 +188,7 @@ The first command opens an alert, and the second resolves it.
 - **A read error never resolves an alert.** If the file is missing, locked or damaged, the last rows read stay in force. The plugin logs a `warn` at most once an hour, and its [delivery sensor](README-DETAILED.md#delivery-sensor) opens if the store stays unreadable. A locked store is normal for a moment, so it logs its first `warn` only when the sensor opens.
 - **One bad row cannot stop the others.** A value too large for a JavaScript number, such as `updated_at` in nanoseconds, is read without failing the poll.
 - **A replaced file is noticed.** The plugin checks the file's device and inode numbers on every poll, and reopens the file when they change.
+- **A lost file is not an all-clear.** When the file was deleted or replaced, even while Homebridge was down, each signal that was active stays active until your plugin writes it to the new file. After that, deleting its row clears it as usual. Deleting a row that the new file never had leaves nothing to see, so write `active = 0` instead. The wait for a signal that your plugin never writes again ends one hour after your plugin's first row in the new file is read, or after 12 hours if there is none. The signal then counts as cleared, with a `warn`. The wait starts again when Homebridge restarts.
 - **Your values are escaped and length-capped** before they reach a log line.
 
 ### What PagerDuty receives

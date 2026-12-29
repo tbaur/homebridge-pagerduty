@@ -62,6 +62,17 @@ export declare class AlertController {
     /** Damped targets already named in the log. */
     private readonly dampedWarned;
     private readonly outageGapKeys;
+    /** The target the request in flight noted as "may be open", if it was the one to note it. */
+    private notedInFlight;
+    private readonly ownDeadlines;
+    /** The clock less the time this process has run, which changes when the clock is corrected. */
+    private clockOffset;
+    /**
+     * How long to wait for each plugin that has not written its active signals
+     * again since the store file was lost, in time this process has run. In
+     * memory only: a restart starts each plugin too, which then needs its time.
+     */
+    private readonly lostSignalWaits;
     private state;
     private plan;
     private fault;
@@ -112,10 +123,27 @@ export declare class AlertController {
     /** A rejection stops counting once the desired state no longer matches it. */
     private pruneRejections;
     private post;
+    /**
+     * From here on PagerDuty may have the alert open, whatever becomes of the
+     * answer, so the state says so before the request goes out. The page does
+     * not wait for the disk: a slow or full disk must not hold it up, and the
+     * write is queued ahead of a round trip that takes longer.
+     */
+    private noteMaybeOpen;
+    /**
+     * PagerDuty certainly did not take this trigger, so it owes no resolve. A
+     * note that was there before this request stays: it speaks for an earlier
+     * one. Not saved on its own, because until the next change is saved the file
+     * only owes a resolve that PagerDuty ignores.
+     */
+    private dropNoteInFlight;
     /** Record what was *sent*, never the desired state at the moment the answer arrives. */
     private recordDelivered;
     private recordRejected;
-    /** Alerts that had an unsent trigger during the outage and are now closed with nothing delivered. */
+    /**
+     * Alerts that had an unsent trigger during the outage and are now closed.
+     * One that may have been delivered still has its record here, and is left out.
+     */
     private countSuperseded;
     /** Targets that sent {@link FLAP_MAX_TRIGGERS} triggers within the window. Forgets older triggers. */
     private dampedKeys;
@@ -128,9 +156,22 @@ export declare class AlertController {
      * and must not warn each time.
      */
     private noteDamping;
+    /**
+     * Notice a correction of the clock, and move the deadlines that were set
+     * before it in this run. A board with no clock chip starts hours behind, so
+     * without this a timer set before the correction would end at once, and
+     * resolve an alert whose condition is still there. Called before a deadline
+     * is checked or set, so a new one is never moved by an older correction.
+     *
+     * A host that was suspended can look the same. Its timers then count only the
+     * time awake, because a late resolve does less harm than an early one.
+     */
+    private followClock;
     private handleDeadlines;
     private scheduleDeadline;
     private updateFault;
+    /** Remember what has the sensor open, so a restart does not close it before a page has gone out. */
+    private saveFaultCauses;
     /**
      * One line per change, logged here rather than by the sensor, so it appears
      * when the sensor is turned off too. A lone rejection says that other pages
@@ -156,6 +197,28 @@ export declare class AlertController {
     private pollSignals;
     private updateCatalog;
     private applySignalRows;
+    /**
+     * Remember which file the rows come from. It is a new one when the file was
+     * deleted, or restored from a backup, since the last read. It counts as new
+     * until it has been read whole: before that, a row it seems to lack may only
+     * be unread.
+     */
+    private noteStoreFile;
+    /**
+     * Decide how long to wait for each plugin whose active signals are not in a
+     * new store file. Deleting a row that a file never had leaves no trace in it,
+     * so without an end such a signal would stay active for good. The wait is
+     * short once the plugin has written something there, and long until then.
+     */
+    private waitForLostSignals;
+    /** Count signals as cleared once the wait for their plugin is over. Only after a poll that could read the store. */
+    private endLostSignals;
+    /**
+     * Name each signal that has been open for a long time. A row has no expiry,
+     * so one whose plugin was removed while it was active never clears by itself,
+     * and nothing else would say why its alert stays open.
+     */
+    private warnAboutOldSignals;
     /**
      * Switches a row change sets: every configured switch, plus a held switch
      * that still has saved state, which keeps following its row as before.

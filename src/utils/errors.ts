@@ -86,11 +86,19 @@ export class ProtocolError extends Error {
   }
 }
 
-/** Raised when PagerDuty could not be reached at all. */
+/** Raised when no complete answer came back from PagerDuty. */
 export class ConnectionError extends Error {
-  constructor(message: string, options?: { cause?: unknown }) {
+  /**
+   * True only when the request certainly never left, because no connection was
+   * made. Otherwise PagerDuty may have taken the event and only the answer was
+   * lost.
+   */
+  readonly notSent: boolean
+
+  constructor(message: string, options?: { cause?: unknown; notSent?: boolean }) {
     super(message, options)
     this.name = 'ConnectionError'
+    this.notSent = options?.notSent === true
   }
 }
 

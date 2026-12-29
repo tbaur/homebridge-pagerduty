@@ -112,10 +112,11 @@ Open the store once and keep the connection.
 ### Writing
 
 - Write a signal as soon as the plugin knows its state, at startup or later, active or not. Never write `active = 0` as a placeholder before the state is known.
-- Once the plugin knows every signal it owns, for example after its first complete device list, call `clearExcept` with all their names. That resolves a signal for a device that was removed while Homebridge was down. A device list that failed or came back empty is not complete.
+- Once the plugin knows every signal it owns, for example after its first complete device list, call `clearExcept` with all their names. That resolves a signal for a device that was removed while Homebridge was down. If the store file was lost too, the signal resolves later, as described below. A device list that failed or came back empty is not complete.
 - When a condition changes, insert or update its row, and set `updated_at`. A new summary or severity while `active` stays `1` updates the open alert, unless the user set their own message. Changing only `updated_at` does not.
-- To clear a condition, write `active = 0`. Deleting the row also clears it.
-- When a condition goes away for good, for example a device removed from the config, write `active = 0` or delete its row.
+- To clear a condition, write `active = 0`. Deleting its row also clears it, if homebridge-pagerduty has read that row from the current file.
+- When a condition goes away for good, for example a device removed from the config, write `active = 0`, or delete its row.
+- If the store file is deleted or replaced, each active signal stays active until its plugin writes it to the new file, active or not. Deleting a row that the new file never had changes nothing in it, and `clearExcept` finds only rows that are there and signals that this process wrote. homebridge-pagerduty counts a signal that is not written again as cleared one hour after it first reads a row from that plugin in the new file, or after 12 hours if the plugin writes nothing. A restart of Homebridge starts that wait again.
 
 `node:sqlite` needs Node 22.13 or later. On Node 22, it prints an `ExperimentalWarning` the first time it loads. That warning comes from Node and is harmless.
 
@@ -413,7 +414,7 @@ What the module handles for you:
 - **It notices a deleted or replaced store,** and writes every signal's current state into the new one.
 - **It turns itself off,** with one `warn`, on a Node version without `node:sqlite`.
 - **It cleans the summary.** Control characters such as newlines become spaces, and the summary is capped at 1024 characters.
-- **`clearExcept` resolves what the plugin no longer owns.** It never creates the store.
+- **`clearExcept` resolves what the plugin no longer owns.** That takes longer if the store file was lost, as [Writing](#writing) describes. It never creates the store.
 
 The first lines of the module name its revision. homebridge-pagerduty keeps reading what every revision writes for as long as it reads `signals-2026-10-24`, so an older copy keeps working. A newer revision fixes bugs in the older ones, so update when you can: see [Upgrade this plugin](#upgrade-this-plugin).
 

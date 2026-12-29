@@ -136,6 +136,9 @@ class Sender {
                 return 0;
             }
             this.deps.onRequest?.(this.now() - started, false);
+            if (error instanceof errors_1.ConnectionError && error.notSent) {
+                this.deps.onNotAccepted(action);
+            }
             return this.failed(action, { detail: (0, errors_1.describeError)(error), backoff: 'fast' });
         }
         const outcome = (0, events_1.classifyStatus)(response.status);
@@ -152,6 +155,7 @@ class Sender {
                 return 0;
             case 'rateLimited':
             case 'refused':
+                this.deps.onNotAccepted(action);
                 return this.failed(action, {
                     detail: `HTTP ${response.status}`,
                     backoff: outcome,

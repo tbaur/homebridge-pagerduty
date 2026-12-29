@@ -22,7 +22,7 @@
  *   replaced, and an old connection would keep reading the deleted one.
  */
 
-import { closeSync, mkdirSync, openSync, statSync } from 'node:fs'
+import { closeSync, mkdirSync, openSync, statSync, type Stats } from 'node:fs'
 import { dirname } from 'node:path'
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
 
@@ -35,6 +35,7 @@ import {
   PRIVATE_FILE_MODE,
   READER_BUSY_TIMEOUT_MS,
 } from '../settings'
+import type { StoreFile } from '../state/model'
 import type { CatalogEntry, PluginLogger, SignalRow } from '../types'
 import { describeError, errorCode } from '../utils/errors'
 import { tightenToOwner } from '../utils/private-mode'
@@ -48,7 +49,7 @@ export interface SqliteModule {
 /** Outcome of one poll. */
 export type PollResult =
   | { kind: 'unchanged' }
-  | { kind: 'rows'; rows: SignalRow[]; complete: boolean; catalog: CatalogEntry[]; invalidRows: number }
+  | { kind: 'rows'; rows: SignalRow[]; complete: boolean; catalog: CatalogEntry[]; invalidRows: number; store?: StoreFile }
   | { kind: 'unavailable'; reason: string }
 
 /** Construction options for {@link SignalReader}. */
@@ -65,6 +66,7 @@ interface Connection {
   db: DatabaseSync
   dev: number
   ino: number
+  store: StoreFile
   /** Undefined when no plugin is allowed, because `IN ()` is not valid SQL. */
   rows: StatementSync | undefined
   catalog: StatementSync
@@ -153,6 +155,7 @@ export class SignalReader {
         db,
         dev: stats.dev,
         ino: stats.ino,
+        store: storeFile(stats),
         rows: this.prepareRows(db),
         catalog: db.prepare(
           'SELECT plugin, signal, severity, summary FROM signals WHERE plugin <> ? '
@@ -208,7 +211,7 @@ export class SignalReader {
       .filter((entry): entry is CatalogEntry => entry !== undefined)
       .slice(0, MAX_CATALOG_ROWS)
     connection.lastDataVersion = version
-    return { kind: 'rows', rows, complete: raw.length <= MAX_SIGNAL_ROWS, catalog, invalidRows }
+    return { kind: 'rows', rows, complete: raw.length <= MAX_SIGNAL_ROWS, catalog, invalidRows, store: connection.store }
   }
 
   /**
@@ -232,6 +235,12 @@ export class SignalReader {
       }
     }
   }
+}
+
+/** A creation time equal to the change time is what Node reports when the file system keeps none. */
+function storeFile(stats: Stats): StoreFile {
+  const isKept = stats.birthtimeMs > 0 && stats.birthtimeMs !== stats.ctimeMs
+  return { ino: stats.ino, bornAt: isKept ? stats.birthtimeMs : null }
 }
 
 function isBusy(error: unknown): boolean {

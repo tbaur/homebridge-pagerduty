@@ -29,7 +29,7 @@ import { writeJsonAtomic } from '../utils/atomic-file'
 import { describeError, errorCode, StateUnreadableError } from '../utils/errors'
 import { tightenToOwner } from '../utils/private-mode'
 import type { PersistedState } from './model'
-import { emptyState, STATE_VERSION } from './model'
+import { emptyState, LASTING_CAUSES, STATE_VERSION } from './model'
 
 /** Outcome of {@link StateStore.load}. */
 export interface LoadResult {
@@ -343,7 +343,8 @@ function everyValue(value: unknown, check: (entry: Record<string, unknown>) => b
  *
  * One malformed record makes the whole file corrupt. Dropping just that record
  * would quietly forget an open alert; treating the file as corrupt instead
- * triggers the resolve sweep, which is safe.
+ * triggers the resolve sweep, which is safe. The two fields that say nothing
+ * about an alert are dropped on their own instead.
  */
 export function parseState(raw: string): PersistedState | undefined {
   let parsed: unknown
@@ -355,8 +356,22 @@ export function parseState(raw: string): PersistedState | undefined {
   if (isRecord(parsed)) {
     // Files written before signal switches existed have no `switches`.
     parsed.switches ??= {}
+    if (!isStoreFile(parsed.signalStore)) {
+      delete parsed.signalStore
+    }
+    if (!isFaultCauses(parsed.faultCauses)) {
+      delete parsed.faultCauses
+    }
   }
   return isPersistedState(parsed) ? parsed : undefined
+}
+
+function isStoreFile(value: unknown): boolean {
+  return isRecord(value) && isTime(value.ino) && isTimeOrNull(value.bornAt)
+}
+
+function isFaultCauses(value: unknown): boolean {
+  return Array.isArray(value) && value.every((cause) => (LASTING_CAUSES as readonly unknown[]).includes(cause))
 }
 
 /** Every field of a state this version reads, checked. */
@@ -375,7 +390,8 @@ function isPersistedState(value: unknown): value is PersistedState {
     && everyValue(value.switches, isLevelState)
     && everyValue(value.alerts, (entry) => isTimeOrNull(entry.resolveAt))
     && everyValue(value.rowsSeen, (entry) => typeof entry.active === 'boolean'
-      && isSeverity(entry.severity) && typeof entry.summary === 'string' && isTime(entry.changedAt))
+      && isSeverity(entry.severity) && typeof entry.summary === 'string' && isTime(entry.changedAt)
+      && (entry.unwritten === undefined || entry.unwritten === true))
     && everyValue(value.delivered, (entry) => typeof entry.dedupKey === 'string'
       && isSeverity(entry.severity) && isTime(entry.openedAt)
       && (entry.summary === undefined || typeof entry.summary === 'string')

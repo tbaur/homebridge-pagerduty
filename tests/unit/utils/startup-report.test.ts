@@ -64,6 +64,19 @@ describe('formatStartupReport', () => {
     ])
   })
 
+  it('says when alerts missing from the list and the maintenance switch are held', () => {
+    const base = resolvedConfig()
+    const lines = report(resolvedConfig({ holdsUnlistedAlerts: true, heldMaintenance: true, maintenance: { ...base.maintenance, switch: false } }))
+
+    expect(lines).toEqual([
+      expect.stringMatching(/^Starting v/),
+      'Alert switch: leak (critical)',
+      'Alerts missing from the list are held until the alerts entry is fixed; their switches show No Response',
+      'Maintenance switch held until its setting is fixed; it shows No Response',
+      'Delivery sensor: PagerDuty Delivery',
+    ])
+  })
+
   it('marks new accessories and a dry run', () => {
     const base = resolvedConfig()
     const config = resolvedConfig({ options: { ...base.options, dryRun: true } })

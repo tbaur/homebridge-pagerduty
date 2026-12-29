@@ -17,6 +17,7 @@ import { EVENT_GROUP } from '../settings'
 import type { ResolvedAlert, ResolvedConfig, ResolvedSignal } from '../types'
 import type { DesiredTarget, PersistedState } from './model'
 import {
+  ALERT_TARGET_PREFIX,
   alertDedupKey,
   alertTargetKey,
   heldTarget,
@@ -37,7 +38,7 @@ export function computeDesired(
   for (const alert of config.alerts) {
     desired.set(alertTargetKey(alert.id), alertTarget(alert, config.source, state))
   }
-  for (const id of config.heldAlertIds) {
+  for (const id of allHeldAlertIds(config, state)) {
     desired.set(alertTargetKey(id), heldTarget(alertTargetKey(id), id))
   }
   for (const refKey of signalRefKeys(config, state)) {
@@ -53,6 +54,29 @@ export function computeDesired(
     desired.set(key, heldTarget(key, refKey))
   }
   return desired
+}
+
+/**
+ * True when an alert is held for an invalid entry, by its id: its own entry,
+ * or, while an entry cannot be identified, any alert that config does not list,
+ * because that entry may be this alert.
+ */
+export function isAlertHeld(config: Pick<ResolvedConfig, 'alerts' | 'heldAlertIds' | 'holdsUnlistedAlerts'>, id: string): boolean {
+  return config.heldAlertIds.includes(id)
+    || (config.holdsUnlistedAlerts && !config.alerts.some((alert) => alert.id === id))
+}
+
+/** Every held alert that config names, that state has a switch or timer for, or that may be open. */
+export function allHeldAlertIds(config: ResolvedConfig, state: PersistedState): Set<string> {
+  const known = [
+    ...config.heldAlertIds,
+    ...Object.keys(state.alerts),
+    ...Object.keys(state.levels).map((key) => key.slice(0, key.lastIndexOf(':'))),
+    ...Object.keys(state.delivered)
+      .filter((key) => key.startsWith(ALERT_TARGET_PREFIX))
+      .map((key) => key.slice(ALERT_TARGET_PREFIX.length)),
+  ]
+  return new Set(known.filter((id) => isAlertHeld(config, id)))
 }
 
 /**
