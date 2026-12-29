@@ -470,14 +470,31 @@ describe('parseState', () => {
     expect(parseState(JSON.stringify(state))).toEqual({ ...populated(), switches: {} })
   })
 
-  it('reads the store file and the sensor\'s causes, and drops either one alone when it is damaged', () => {
-    const extra = { signalStore: { ino: 7, bornAt: null }, faultCauses: ['stalled', 'store'] }
+  it('reads the fields that say nothing about an alert, and drops one alone when it is damaged', () => {
+    const ownDeadlines = { bootId: 'boot-1', clockOffset: 5, alerts: ['leak'], maintenance: true }
+    const extra = { signalStore: { ino: 7, bornAt: null, since: 9 }, faultCauses: ['stalled', 'store'], ownDeadlines }
     expect(parseState(JSON.stringify({ ...populated(), ...extra }))).toEqual({ ...populated(), ...extra })
 
-    // Neither says what is open in PagerDuty, so neither is worth the resolve sweep.
-    for (const damage of [{ signalStore: 5 }, { signalStore: { ino: 'x', bornAt: 1 } }, { faultCauses: 'stalled' }, { faultCauses: ['unknown'] }]) {
+    // None says what is open in PagerDuty, so none is worth the resolve sweep.
+    for (const damage of [
+      { signalStore: 5 }, { signalStore: { ino: 'x', bornAt: 1 } }, { signalStore: { ino: 7, bornAt: 1, since: 'x' } },
+      { faultCauses: 'stalled' }, { faultCauses: ['unknown'] },
+      { ownDeadlines: null }, { ownDeadlines: { ...ownDeadlines, bootId: 1 } }, { ownDeadlines: { ...ownDeadlines, clockOffset: 'x' } },
+      { ownDeadlines: { ...ownDeadlines, alerts: [7] } }, { ownDeadlines: { ...ownDeadlines, maintenance: 'yes' } },
+    ]) {
       expect(parseState(JSON.stringify({ ...populated(), ...damage }))).toEqual(populated())
     }
+  })
+
+  it('reads how long a lost row has been waited for and whether a switch was set since the last read, and rejects either when damaged', () => {
+    const door = 'homebridge-example/door'
+    const state = populated()
+    state.rowsSeen[door] = { ...state.rowsSeen[door], unwritten: true, waitedMs: 60_000 }
+    state.switches[door] = { on: false, changedAt: 3, unread: true }
+    expect(parseState(JSON.stringify(state))).toEqual(state)
+
+    expect(parseState(JSON.stringify({ ...state, rowsSeen: { [door]: { ...state.rowsSeen[door], waitedMs: 'long' } } }))).toBeUndefined()
+    expect(parseState(JSON.stringify({ ...state, switches: { [door]: { ...state.switches[door], unread: 'yes' } } }))).toBeUndefined()
   })
 
   it('rejects something that is not JSON or not an object', () => {

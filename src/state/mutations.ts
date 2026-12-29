@@ -136,7 +136,7 @@ export function nextDeadline(state: PersistedState, alerts: readonly ResolvedAle
   return deadlines.length > 0 ? Math.min(...deadlines) : undefined
 }
 
-/** The deadlines that were set in this run, and so by the clock as it was then. */
+/** The deadlines that were set since the host booted, and so by the clock as it was then. */
 export interface OwnDeadlines {
   /** Alert ids. */
   alerts: Set<string>
@@ -144,10 +144,9 @@ export interface OwnDeadlines {
 }
 
 /**
- * Move the deadlines that were set in this run by a correction of the clock,
- * so each still lasts as long as it was meant to. A deadline from an earlier
- * run was set by a clock that was right, so it stays. Returns true when any
- * moved.
+ * Move the deadlines that were set since the host booted by a correction of the
+ * clock, so each still lasts as long as it was meant to. One from before that
+ * was set by a clock that was right, so it stays. Returns true when any moved.
  */
 export function shiftDeadlines(state: PersistedState, own: OwnDeadlines, byMs: number): boolean {
   let changed = false
@@ -199,11 +198,16 @@ export interface RowsResult {
  * row change, so the switch stays and the caller can send the new title.
  * A changed row sets its signal's switch unless a person set the switch after
  * the row changed: the later change wins, by when it happened, not by when it
- * was read. A row that has gone counts as cleared, but only after a read that
- * is known to be complete, and only if it was in this store file before. When
- * the file was lost, its rows are gone without any condition having cleared,
- * so each keeps its last value until its plugin writes it again, or until
- * {@link clearUnwrittenRows}.
+ * was read. Once the store has been read after a person set the switch (see
+ * {@link markSwitchesRead}), every new change of a row is the later one, also
+ * when a clock that was wrong says otherwise.
+ *
+ * A row that has gone counts as cleared, but only after a read that is known to
+ * be complete, and only if it was in this store file before. When the file was
+ * lost, its rows are gone without any condition having cleared, so each keeps
+ * its last value until its plugin writes it again, or until
+ * {@link clearUnwrittenRows}. The same goes when an older copy of the file is
+ * put back: what a row in it says is older than what was read last.
  */
 export function applyRows(state: PersistedState, update: RowsUpdate): RowsResult {
   const result: RowsResult = { changed: [], dirty: false, timeOutOfRange: [] }
@@ -213,20 +217,25 @@ export function applyRows(state: PersistedState, update: RowsUpdate): RowsResult
       continue
     }
     const key = signalRefKey(row)
-    present.add(key)
     const previous = state.rowsSeen[key]
+    const changedAt = changeTime(row.updatedAt, update.now)
+    const isOld = previous !== undefined && isOldCopy(state, { previous, at: changedAt.at, now: update.now })
+    if (isOld && row.active !== previous.active) {
+      continue
+    }
+    present.add(key)
     if (previous?.unwritten === true) {
       delete previous.unwritten
+      delete previous.waitedMs
       result.dirty = true
     }
-    if (previous !== undefined && previous.active === row.active && previous.severity === row.severity) {
-      if (previous.summary !== row.summary) {
+    if (previous !== undefined && (isOld || (previous.active === row.active && previous.severity === row.severity))) {
+      if (!isOld && previous.summary !== row.summary) {
         previous.summary = row.summary
         result.dirty = true
       }
       continue
     }
-    const changedAt = changeTime(row.updatedAt, update.now)
     if (changedAt.outOfRange) {
       result.timeOutOfRange.push(key)
     }
@@ -237,7 +246,7 @@ export function applyRows(state: PersistedState, update: RowsUpdate): RowsResult
   }
   if (update.complete) {
     if (update.isNewStore === true) {
-      keepMissingRows(state, update, present, result)
+      keepMissingRows(state, present, result)
     }
     clearMissingRows(state, update, present, result)
   }
@@ -261,16 +270,36 @@ function changeTime(updatedAt: number, now: number): { at: number; outOfRange: b
   return { at: updatedAt, outOfRange: false }
 }
 
-/** Mark each active row that the new store file does not have, so its absence is not read as a clear. */
-function keepMissingRows(
-  state: PersistedState,
-  update: RowsUpdate,
-  present: ReadonlySet<string>,
-  result: RowsResult,
-): void {
+/**
+ * True when a change came before another one. While the clock says that the
+ * other one is still to come, the clock was wrong for one of them, so their
+ * times prove nothing.
+ */
+function isKnownOlder(at: number, other: number, now: number): boolean {
+  return at < other && other <= now
+}
+
+/**
+ * True for a row that was in the store file before it replaced another one, and
+ * that is older than a change that was already read. Its plugin has not written
+ * it since, so it is no news.
+ */
+function isOldCopy(state: PersistedState, input: { previous: RowSeen; at: number; now: number }): boolean {
+  const since = state.signalStore?.since
+  return since !== undefined && input.at < since && isKnownOlder(input.at, input.previous.changedAt, input.now)
+}
+
+/**
+ * Mark each active row that the new store file does not have, so its absence is
+ * not read as a clear. That includes the rows of a held plugin, which are not
+ * read: once its setting is fixed, one that is in the file loses the mark. A
+ * row that was marked before keeps the time it has been waited for.
+ */
+function keepMissingRows(state: PersistedState, present: ReadonlySet<string>, result: RowsResult): void {
   for (const [key, seen] of Object.entries(state.rowsSeen)) {
-    if (seen.active && !present.has(key) && update.allowed.includes(pluginOf(key))) {
+    if (seen.active && !present.has(key) && seen.unwritten !== true) {
       seen.unwritten = true
+      seen.waitedMs = 0
       result.dirty = true
     }
   }
@@ -292,9 +321,30 @@ function clearMissingRows(
   }
 }
 
-/** The plugins that have not written an active row again since the store file was lost. */
-export function pluginsWithUnwrittenRows(state: PersistedState): Set<string> {
-  return new Set(Object.entries(state.rowsSeen).filter(([, seen]) => seen.unwritten === true).map(([key]) => pluginOf(key)))
+/**
+ * The plugins that have not written an active row again since the store file was
+ * lost, each with how long it has been waited for. For several rows, that is the
+ * shortest time.
+ */
+export function pluginsWithUnwrittenRows(state: PersistedState): Map<string, number> {
+  const plugins = new Map<string, number>()
+  for (const [key, seen] of Object.entries(state.rowsSeen)) {
+    if (seen.unwritten === true) {
+      const plugin = pluginOf(key)
+      const waitedMs = seen.waitedMs ?? 0
+      plugins.set(plugin, Math.min(plugins.get(plugin) ?? waitedMs, waitedMs))
+    }
+  }
+  return plugins
+}
+
+/** Count more time as waited for a plugin's lost rows. */
+export function addWaitedTime(state: PersistedState, plugin: string, ms: number): void {
+  for (const [key, seen] of Object.entries(state.rowsSeen)) {
+    if (seen.unwritten === true && pluginOf(key) === plugin) {
+      seen.waitedMs = (seen.waitedMs ?? 0) + ms
+    }
+  }
 }
 
 /**
@@ -321,12 +371,12 @@ function clearRow(state: PersistedState, update: Pick<RowsUpdate, 'switches' | '
   driveSwitch({ state, update, key, on: false, at: update.now })
 }
 
-function driveSwitch(input: { state: PersistedState; update: Pick<RowsUpdate, 'switches'>; key: string; on: boolean; at: number }): void {
+function driveSwitch(input: { state: PersistedState; update: Pick<RowsUpdate, 'switches' | 'now'>; key: string; on: boolean; at: number }): void {
   if (!input.update.switches.has(input.key)) {
     return
   }
   const current = input.state.switches[input.key]
-  if (current !== undefined && input.at < current.changedAt) {
+  if (current?.unread === true && isKnownOlder(input.at, current.changedAt, input.update.now)) {
     return
   }
   input.state.switches[input.key] = { on: input.on, changedAt: input.at }
@@ -337,8 +387,23 @@ export function applySignalSwitchWrite(state: PersistedState, refKey: string, wr
   if (isSignalSwitchOn(state, refKey) === write.on) {
     return false
   }
-  state.switches[refKey] = { on: write.on, changedAt: write.at }
+  state.switches[refKey] = { on: write.on, changedAt: write.at, unread: true }
   return true
+}
+
+/**
+ * The store was read. What a person set before that is now older than any new
+ * change of a row. Returns true when that was news for a switch.
+ */
+export function markSwitchesRead(state: PersistedState): boolean {
+  let changed = false
+  for (const current of Object.values(state.switches)) {
+    if (current.unread === true) {
+      delete current.unread
+      changed = true
+    }
+  }
+  return changed
 }
 
 /**

@@ -21,8 +21,10 @@ exports.nextDeadline = nextDeadline;
 exports.shiftDeadlines = shiftDeadlines;
 exports.applyRows = applyRows;
 exports.pluginsWithUnwrittenRows = pluginsWithUnwrittenRows;
+exports.addWaitedTime = addWaitedTime;
 exports.clearUnwrittenRows = clearUnwrittenRows;
 exports.applySignalSwitchWrite = applySignalSwitchWrite;
+exports.markSwitchesRead = markSwitchesRead;
 exports.pruneLevels = pruneLevels;
 exports.pruneSignals = pruneSignals;
 exports.markMaybeOpen = markMaybeOpen;
@@ -130,10 +132,9 @@ function nextDeadline(state, alerts) {
     return deadlines.length > 0 ? Math.min(...deadlines) : undefined;
 }
 /**
- * Move the deadlines that were set in this run by a correction of the clock,
- * so each still lasts as long as it was meant to. A deadline from an earlier
- * run was set by a clock that was right, so it stays. Returns true when any
- * moved.
+ * Move the deadlines that were set since the host booted by a correction of the
+ * clock, so each still lasts as long as it was meant to. One from before that
+ * was set by a clock that was right, so it stays. Returns true when any moved.
  */
 function shiftDeadlines(state, own, byMs) {
     let changed = false;
@@ -158,11 +159,16 @@ function shiftDeadlines(state, own, byMs) {
  * row change, so the switch stays and the caller can send the new title.
  * A changed row sets its signal's switch unless a person set the switch after
  * the row changed: the later change wins, by when it happened, not by when it
- * was read. A row that has gone counts as cleared, but only after a read that
- * is known to be complete, and only if it was in this store file before. When
- * the file was lost, its rows are gone without any condition having cleared,
- * so each keeps its last value until its plugin writes it again, or until
- * {@link clearUnwrittenRows}.
+ * was read. Once the store has been read after a person set the switch (see
+ * {@link markSwitchesRead}), every new change of a row is the later one, also
+ * when a clock that was wrong says otherwise.
+ *
+ * A row that has gone counts as cleared, but only after a read that is known to
+ * be complete, and only if it was in this store file before. When the file was
+ * lost, its rows are gone without any condition having cleared, so each keeps
+ * its last value until its plugin writes it again, or until
+ * {@link clearUnwrittenRows}. The same goes when an older copy of the file is
+ * put back: what a row in it says is older than what was read last.
  */
 function applyRows(state, update) {
     const result = { changed: [], dirty: false, timeOutOfRange: [] };
@@ -172,20 +178,25 @@ function applyRows(state, update) {
             continue;
         }
         const key = (0, schema_1.signalRefKey)(row);
-        present.add(key);
         const previous = state.rowsSeen[key];
+        const changedAt = changeTime(row.updatedAt, update.now);
+        const isOld = previous !== undefined && isOldCopy(state, { previous, at: changedAt.at, now: update.now });
+        if (isOld && row.active !== previous.active) {
+            continue;
+        }
+        present.add(key);
         if (previous?.unwritten === true) {
             delete previous.unwritten;
+            delete previous.waitedMs;
             result.dirty = true;
         }
-        if (previous !== undefined && previous.active === row.active && previous.severity === row.severity) {
-            if (previous.summary !== row.summary) {
+        if (previous !== undefined && (isOld || (previous.active === row.active && previous.severity === row.severity))) {
+            if (!isOld && previous.summary !== row.summary) {
                 previous.summary = row.summary;
                 result.dirty = true;
             }
             continue;
         }
-        const changedAt = changeTime(row.updatedAt, update.now);
         if (changedAt.outOfRange) {
             result.timeOutOfRange.push(key);
         }
@@ -196,7 +207,7 @@ function applyRows(state, update) {
     }
     if (update.complete) {
         if (update.isNewStore === true) {
-            keepMissingRows(state, update, present, result);
+            keepMissingRows(state, present, result);
         }
         clearMissingRows(state, update, present, result);
     }
@@ -218,11 +229,34 @@ function changeTime(updatedAt, now) {
     }
     return { at: updatedAt, outOfRange: false };
 }
-/** Mark each active row that the new store file does not have, so its absence is not read as a clear. */
-function keepMissingRows(state, update, present, result) {
+/**
+ * True when a change came before another one. While the clock says that the
+ * other one is still to come, the clock was wrong for one of them, so their
+ * times prove nothing.
+ */
+function isKnownOlder(at, other, now) {
+    return at < other && other <= now;
+}
+/**
+ * True for a row that was in the store file before it replaced another one, and
+ * that is older than a change that was already read. Its plugin has not written
+ * it since, so it is no news.
+ */
+function isOldCopy(state, input) {
+    const since = state.signalStore?.since;
+    return since !== undefined && input.at < since && isKnownOlder(input.at, input.previous.changedAt, input.now);
+}
+/**
+ * Mark each active row that the new store file does not have, so its absence is
+ * not read as a clear. That includes the rows of a held plugin, which are not
+ * read: once its setting is fixed, one that is in the file loses the mark. A
+ * row that was marked before keeps the time it has been waited for.
+ */
+function keepMissingRows(state, present, result) {
     for (const [key, seen] of Object.entries(state.rowsSeen)) {
-        if (seen.active && !present.has(key) && update.allowed.includes((0, config_1.pluginOf)(key))) {
+        if (seen.active && !present.has(key) && seen.unwritten !== true) {
             seen.unwritten = true;
+            seen.waitedMs = 0;
             result.dirty = true;
         }
     }
@@ -237,9 +271,29 @@ function clearMissingRows(state, update, present, result) {
         result.dirty = true;
     }
 }
-/** The plugins that have not written an active row again since the store file was lost. */
+/**
+ * The plugins that have not written an active row again since the store file was
+ * lost, each with how long it has been waited for. For several rows, that is the
+ * shortest time.
+ */
 function pluginsWithUnwrittenRows(state) {
-    return new Set(Object.entries(state.rowsSeen).filter(([, seen]) => seen.unwritten === true).map(([key]) => (0, config_1.pluginOf)(key)));
+    const plugins = new Map();
+    for (const [key, seen] of Object.entries(state.rowsSeen)) {
+        if (seen.unwritten === true) {
+            const plugin = (0, config_1.pluginOf)(key);
+            const waitedMs = seen.waitedMs ?? 0;
+            plugins.set(plugin, Math.min(plugins.get(plugin) ?? waitedMs, waitedMs));
+        }
+    }
+    return plugins;
+}
+/** Count more time as waited for a plugin's lost rows. */
+function addWaitedTime(state, plugin, ms) {
+    for (const [key, seen] of Object.entries(state.rowsSeen)) {
+        if (seen.unwritten === true && (0, config_1.pluginOf)(key) === plugin) {
+            seen.waitedMs = (seen.waitedMs ?? 0) + ms;
+        }
+    }
 }
 /**
  * Stop waiting for a plugin to write its lost rows again, and count them as
@@ -264,7 +318,7 @@ function driveSwitch(input) {
         return;
     }
     const current = input.state.switches[input.key];
-    if (current !== undefined && input.at < current.changedAt) {
+    if (current?.unread === true && isKnownOlder(input.at, current.changedAt, input.update.now)) {
         return;
     }
     input.state.switches[input.key] = { on: input.on, changedAt: input.at };
@@ -274,8 +328,22 @@ function applySignalSwitchWrite(state, refKey, write) {
     if ((0, model_1.isSignalSwitchOn)(state, refKey) === write.on) {
         return false;
     }
-    state.switches[refKey] = { on: write.on, changedAt: write.at };
+    state.switches[refKey] = { on: write.on, changedAt: write.at, unread: true };
     return true;
+}
+/**
+ * The store was read. What a person set before that is now older than any new
+ * change of a row. Returns true when that was news for a switch.
+ */
+function markSwitchesRead(state) {
+    let changed = false;
+    for (const current of Object.values(state.switches)) {
+        if (current.unread === true) {
+            delete current.unread;
+            changed = true;
+        }
+    }
+    return changed;
 }
 /**
  * Drop level state that no configured level owns.

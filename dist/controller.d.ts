@@ -32,6 +32,7 @@ export interface ControllerOptions {
     pluginVersion: string;
     post?: JsonPost;
     now?: () => number;
+    readBootId?: () => string | undefined;
     random?: () => number;
     sleep?: (ms: number) => InterruptibleSleep;
     store?: StateStore;
@@ -44,6 +45,7 @@ export declare class AlertController {
     private readonly config;
     private readonly log;
     private readonly now;
+    private readonly bootId;
     private readonly store;
     private readonly sender;
     private readonly health;
@@ -57,7 +59,7 @@ export declare class AlertController {
     private readonly knownForeignWriters;
     /** Plugins already named for writing an `updated_at` that is not Unix milliseconds. */
     private readonly knownBadClocks;
-    /** When each target's recent triggers were accepted, oldest first. In memory only. */
+    /** When each target's recent triggers were accepted, by {@link steadyNow}, oldest first. In memory only. */
     private readonly recentTriggers;
     /** Damped targets already named in the log. */
     private readonly dampedWarned;
@@ -65,12 +67,12 @@ export declare class AlertController {
     /** The target the request in flight noted as "may be open", if it was the one to note it. */
     private notedInFlight;
     private readonly ownDeadlines;
-    /** The clock less the time this process has run, which changes when the clock is corrected. */
+    /** The clock less {@link steadyNow}, which changes when the clock is corrected. */
     private clockOffset;
     /**
      * How long to wait for each plugin that has not written its active signals
-     * again since the store file was lost, in time this process has run. In
-     * memory only: a restart starts each plugin too, which then needs its time.
+     * again since the store file was lost, by {@link steadyNow}. `countedAt` and
+     * `savedAt` say up to when the wait is in the state, and in the state file.
      */
     private readonly lostSignalWaits;
     private state;
@@ -78,6 +80,7 @@ export declare class AlertController {
     private fault;
     private faultReport;
     private reader;
+    /** By {@link steadyNow}. */
     private storeUnreadableSince;
     private catalog;
     /** Plugin, signal, and severity. A new summary does not refresh the settings screen. */
@@ -157,11 +160,17 @@ export declare class AlertController {
      */
     private noteDamping;
     /**
+     * Take the deadlines that an earlier run set since this boot as set by this
+     * one. Its clock may have been wrong as well, and be corrected only now.
+     */
+    private recallOwnDeadlines;
+    /**
      * Notice a correction of the clock, and move the deadlines that were set
-     * before it in this run. A board with no clock chip starts hours behind, so
-     * without this a timer set before the correction would end at once, and
-     * resolve an alert whose condition is still there. Called before a deadline
-     * is checked or set, so a new one is never moved by an older correction.
+     * before it since the host booted. A board with no clock chip starts hours
+     * behind, so without this a timer set before the correction would end at
+     * once, and resolve an alert whose condition is still there. Called before a
+     * deadline is checked or set, so a new one is never moved by an older
+     * correction.
      *
      * A host that was suspended can look the same. Its timers then count only the
      * time awake, because a late resolve does less harm than an early one.
@@ -208,7 +217,8 @@ export declare class AlertController {
      * Decide how long to wait for each plugin whose active signals are not in a
      * new store file. Deleting a row that a file never had leaves no trace in it,
      * so without an end such a signal would stay active for good. The wait is
-     * short once the plugin has written something there, and long until then.
+     * short once the plugin has written something there, and long until then. The
+     * long one counts the time that earlier runs waited.
      */
     private waitForLostSignals;
     /** Count signals as cleared once the wait for their plugin is over. Only after a poll that could read the store. */

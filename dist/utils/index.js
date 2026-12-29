@@ -29,5 +29,6 @@ __exportStar(require("./redact"), exports);
 __exportStar(require("./retry-after"), exports);
 __exportStar(require("./serial"), exports);
 __exportStar(require("./startup-report"), exports);
+__exportStar(require("./steady-time"), exports);
 __exportStar(require("./timing"), exports);
 __exportStar(require("./validators"), exports);

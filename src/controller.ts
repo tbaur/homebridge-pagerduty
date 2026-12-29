@@ -31,6 +31,7 @@ import {
   LONG_ACTIVE_SIGNAL_MS,
   LOST_SIGNAL_GRACE_MS,
   LOST_SIGNAL_LIMIT_MS,
+  LOST_SIGNAL_SAVE_MS,
   MAX_RESPONSE_BYTES,
   OUTAGE_REWARN_MS,
   REQUEST_TIMEOUT_MS,
@@ -56,6 +57,7 @@ import {
   sweptRecord,
 } from './state/model'
 import {
+  addWaitedTime,
   applyKeyChange,
   applyLevelWrite,
   applyMaintenance,
@@ -65,6 +67,7 @@ import {
   clearUnwrittenRows,
   expireResolveTimers,
   markMaybeOpen,
+  markSwitchesRead,
   nextDeadline,
   type OwnDeadlines,
   pluginsWithUnwrittenRows,
@@ -77,6 +80,7 @@ import { fingerprintRoutingKey, StateStore } from './state/store'
 import type { CatalogEntry, DeliveryFaultReport, DeliveryGauges, PluginLogger, ResolvedAlert, ResolvedConfig, ResolvedSignal, Severity, SignalRef } from './types'
 import { describeError } from './utils/errors'
 import { forLog } from './utils/redact'
+import { readBootId, steadyNow } from './utils/steady-time'
 import type { InterruptibleSleep } from './utils/timing'
 
 /** The reader surface the controller uses. A stand-in in tests. */
@@ -95,6 +99,7 @@ export interface ControllerOptions {
   pluginVersion: string
   post?: JsonPost
   now?: () => number
+  readBootId?: () => string | undefined
   random?: () => number
   sleep?: (ms: number) => InterruptibleSleep
   store?: StateStore
@@ -110,6 +115,7 @@ export class AlertController {
   private readonly config: ResolvedConfig
   private readonly log: PluginLogger
   private readonly now: () => number
+  private readonly bootId: string | undefined
   private readonly store: StateStore
   private readonly sender: Sender
   private readonly health = new DeliveryHealth()
@@ -123,7 +129,7 @@ export class AlertController {
   private readonly knownForeignWriters = new Set<string>()
   /** Plugins already named for writing an `updated_at` that is not Unix milliseconds. */
   private readonly knownBadClocks = new Set<string>()
-  /** When each target's recent triggers were accepted, oldest first. In memory only. */
+  /** When each target's recent triggers were accepted, by {@link steadyNow}, oldest first. In memory only. */
   private readonly recentTriggers = new Map<string, number[]>()
   /** Damped targets already named in the log. */
   private readonly dampedWarned = new Set<string>()
@@ -131,19 +137,20 @@ export class AlertController {
   /** The target the request in flight noted as "may be open", if it was the one to note it. */
   private notedInFlight: string | undefined
   private readonly ownDeadlines: OwnDeadlines = { alerts: new Set(), maintenance: false }
-  /** The clock less the time this process has run, which changes when the clock is corrected. */
+  /** The clock less {@link steadyNow}, which changes when the clock is corrected. */
   private clockOffset = 0
   /**
    * How long to wait for each plugin that has not written its active signals
-   * again since the store file was lost, in time this process has run. In
-   * memory only: a restart starts each plugin too, which then needs its time.
+   * again since the store file was lost, by {@link steadyNow}. `countedAt` and
+   * `savedAt` say up to when the wait is in the state, and in the state file.
    */
-  private readonly lostSignalWaits = new Map<string, { hasWritten: boolean; endsAt: number }>()
+  private readonly lostSignalWaits = new Map<string, { hasWritten: boolean; endsAt: number; countedAt: number; savedAt: number }>()
   private state: PersistedState | undefined
   private plan: Plan = EMPTY_PLAN
   private fault = false
   private faultReport: DeliveryFaultReport = 'none'
   private reader: SignalReaderLike | undefined
+  /** By {@link steadyNow}. */
   private storeUnreadableSince: number | null = null
   private catalog: CatalogEntry[] | undefined
   /** Plugin, signal, and severity. A new summary does not refresh the settings screen. */
@@ -165,6 +172,7 @@ export class AlertController {
     this.config = options.config
     this.log = options.log
     this.now = options.now ?? Date.now
+    this.bootId = (options.readBootId ?? readBootId)()
     for (const alert of this.config.alerts) {
       this.alertsById.set(alert.id, alert)
     }
@@ -203,10 +211,11 @@ export class AlertController {
    * itself.
    */
   start(): void {
-    this.clockOffset = this.now() - performance.now()
+    this.clockOffset = this.now() - steadyNow()
     const loaded = this.store.load()
     const state = loaded.state
     this.state = state
+    this.recallOwnDeadlines(state)
     this.health.carryOver(state.faultCauses ?? [])
     this.warnAboutKeyChange(applyKeyChange(state, fingerprintRoutingKey(this.config.routingKey)))
     if (loaded.outcome === 'corrupt') {
@@ -257,8 +266,11 @@ export class AlertController {
   async stop(options: { yieldState?: boolean } = {}): Promise<void> {
     this.stopped = true
     if (this.started && options.yieldState !== true) {
-      // The next start takes every saved deadline as set by a clock that was right.
+      // After the next boot, every saved deadline is taken as set by a clock that was right.
       this.followClock()
+      if (this.lostSignalWaits.size > 0) {
+        this.persist()
+      }
     }
     clearTimeout(this.timers.deadline)
     clearInterval(this.timers.poll)
@@ -374,8 +386,8 @@ export class AlertController {
 
   private reconcileNow(): Plan {
     const state = this.requireState()
-    const now = this.now()
-    const damped = this.dampedKeys(now)
+    const steady = steadyNow()
+    const damped = this.dampedKeys(steady)
     const plan = reconcile({
       desired: computeDesired(this.config, state),
       delivered: state.delivered,
@@ -389,8 +401,8 @@ export class AlertController {
       },
     })
     this.pruneRejections(plan)
-    this.noteDamping(plan, damped, now)
-    this.health.observe(plan, now)
+    this.noteDamping(plan, damped, steady)
+    this.health.observe(plan, steady)
     if (this.sender.inOutage) {
       for (const action of plan.sendable) {
         if (action.kind === 'trigger') {
@@ -466,7 +478,7 @@ export class AlertController {
   private recordDelivered(action: Action): void {
     const state = this.requireState()
     if (action.kind === 'trigger') {
-      this.recentTriggers.set(action.key, [...(this.recentTriggers.get(action.key) ?? []), this.now()])
+      this.recentTriggers.set(action.key, [...(this.recentTriggers.get(action.key) ?? []), steadyNow()])
       const existing = acceptedRecord(state.delivered[action.key])
       state.delivered[action.key] = {
         dedupKey: action.dedupKey,
@@ -567,17 +579,36 @@ export class AlertController {
   // --- Timers --------------------------------------------------------------------
 
   /**
+   * Take the deadlines that an earlier run set since this boot as set by this
+   * one. Its clock may have been wrong as well, and be corrected only now.
+   */
+  private recallOwnDeadlines(state: PersistedState): void {
+    const saved = state.ownDeadlines
+    delete state.ownDeadlines
+    if (saved === undefined || saved.bootId !== this.bootId) {
+      return
+    }
+    this.clockOffset = saved.clockOffset
+    this.ownDeadlines.maintenance = saved.maintenance
+    for (const id of saved.alerts) {
+      this.ownDeadlines.alerts.add(id)
+    }
+    this.followClock()
+  }
+
+  /**
    * Notice a correction of the clock, and move the deadlines that were set
-   * before it in this run. A board with no clock chip starts hours behind, so
-   * without this a timer set before the correction would end at once, and
-   * resolve an alert whose condition is still there. Called before a deadline
-   * is checked or set, so a new one is never moved by an older correction.
+   * before it since the host booted. A board with no clock chip starts hours
+   * behind, so without this a timer set before the correction would end at
+   * once, and resolve an alert whose condition is still there. Called before a
+   * deadline is checked or set, so a new one is never moved by an older
+   * correction.
    *
    * A host that was suspended can look the same. Its timers then count only the
    * time awake, because a late resolve does less harm than an early one.
    */
   private followClock(): void {
-    const offset = this.now() - performance.now()
+    const offset = this.now() - steadyNow()
     const jump = Math.round(offset - this.clockOffset)
     if (Math.abs(jump) < CLOCK_JUMP_MS) {
       return
@@ -635,7 +666,7 @@ export class AlertController {
   private updateFault(): void {
     const causes = this.health.causes({
       plan: this.plan,
-      now: this.now(),
+      now: steadyNow(),
       storeUnreadableSince: this.storeUnreadableSince,
     })
     this.saveFaultCauses(causes)
@@ -753,6 +784,9 @@ export class AlertController {
       this.waitForLostSignals(result)
     }
     this.endLostSignals()
+    if (markSwitchesRead(this.requireState())) {
+      this.store.saveSoon(this.requireState())
+    }
   }
 
   private updateCatalog(catalog: CatalogEntry[]): void {
@@ -845,15 +879,18 @@ export class AlertController {
     if (store === undefined || !complete || (known?.ino === store.ino && known.bornAt === store.bornAt)) {
       return { isNewStore: false, hasStoreChanged: false }
     }
-    state.signalStore = store
-    return { isNewStore: known !== undefined && !isSameStoreFile(known, store), hasStoreChanged: true }
+    const isNewStore = known !== undefined && !isSameStoreFile(known, store)
+    const since = isNewStore ? this.now() : known?.since
+    state.signalStore = { ...store, ...(since === undefined ? {} : { since }) }
+    return { isNewStore, hasStoreChanged: true }
   }
 
   /**
    * Decide how long to wait for each plugin whose active signals are not in a
    * new store file. Deleting a row that a file never had leaves no trace in it,
    * so without an end such a signal would stay active for good. The wait is
-   * short once the plugin has written something there, and long until then.
+   * short once the plugin has written something there, and long until then. The
+   * long one counts the time that earlier runs waited.
    */
   private waitForLostSignals(result: Extract<PollResult, { kind: 'rows' }>): void {
     if (!result.complete) {
@@ -862,24 +899,32 @@ export class AlertController {
       return
     }
     const writers = new Set(result.rows.map((row) => row.plugin))
-    for (const plugin of pluginsWithUnwrittenRows(this.requireState())) {
+    const now = steadyNow()
+    for (const [plugin, waitedMs] of pluginsWithUnwrittenRows(this.requireState())) {
       const hasWritten = writers.has(plugin)
       const wait = this.lostSignalWaits.get(plugin)
       if (this.allowed.includes(plugin) && (wait === undefined || (hasWritten && !wait.hasWritten))) {
-        const waitMs = hasWritten ? LOST_SIGNAL_GRACE_MS : LOST_SIGNAL_LIMIT_MS
-        this.lostSignalWaits.set(plugin, { hasWritten, endsAt: performance.now() + waitMs })
+        const waitMs = hasWritten ? LOST_SIGNAL_GRACE_MS : Math.max(LOST_SIGNAL_GRACE_MS, LOST_SIGNAL_LIMIT_MS - waitedMs)
+        this.lostSignalWaits.set(plugin, { countedAt: now, savedAt: now, ...wait, hasWritten, endsAt: now + waitMs })
       }
     }
   }
 
   /** Count signals as cleared once the wait for their plugin is over. Only after a poll that could read the store. */
   private endLostSignals(): void {
-    for (const [plugin, { endsAt }] of this.lostSignalWaits) {
-      if (performance.now() < endsAt) {
+    const state = this.requireState()
+    const now = steadyNow()
+    for (const [plugin, wait] of this.lostSignalWaits) {
+      addWaitedTime(state, plugin, Math.round(now - wait.countedAt))
+      wait.countedAt = now
+      if (now < wait.endsAt) {
+        if (now - wait.savedAt >= LOST_SIGNAL_SAVE_MS) {
+          wait.savedAt = now
+          this.persist()
+        }
         continue
       }
       this.lostSignalWaits.delete(plugin)
-      const state = this.requireState()
       const cleared = clearUnwrittenRows(state, plugin, { switches: this.drivenSwitches(state), now: this.now() })
       if (cleared.length > 0) {
         this.log.warn(`signal store: ${forLog(plugin)} has not written ${cleared.length} active signal(s) again since the file was lost; `
@@ -933,9 +978,10 @@ export class AlertController {
    */
   private noteStoreUnavailable(reason: string): void {
     const now = this.now()
-    this.storeUnreadableSince ??= now
+    const steady = steadyNow()
+    this.storeUnreadableSince ??= steady
     const line = `signal store unavailable (${reason}); keeping the last rows read`
-    const quietBusy = reason === 'busy' && now - this.storeUnreadableSince < SIGNAL_STORE_FAULT_AFTER_MS
+    const quietBusy = reason === 'busy' && steady - this.storeUnreadableSince < SIGNAL_STORE_FAULT_AFTER_MS
     if (!quietBusy && now - this.lastStoreWarnAt >= OUTAGE_REWARN_MS) {
       this.lastStoreWarnAt = now
       this.log.warn(line)
@@ -1046,7 +1092,12 @@ export class AlertController {
   }
 
   private persist(): void {
-    void this.store.save(this.requireState())
+    const state = this.requireState()
+    if (this.bootId !== undefined) {
+      const { alerts, maintenance } = this.ownDeadlines
+      state.ownDeadlines = { bootId: this.bootId, clockOffset: this.clockOffset, alerts: [...alerts], maintenance }
+    }
+    void this.store.save(state)
   }
 
   private requireState(): PersistedState {
