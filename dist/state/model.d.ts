@@ -22,6 +22,14 @@ export interface LevelState {
     /** When it last changed. Feeds `payload.timestamp`. */
     changedAt: number;
 }
+/** One signal switch. */
+export interface SwitchState extends LevelState {
+    /**
+     * A person set it, and the signal store has not been read since. The next
+     * read can still bring a change of the row from before that.
+     */
+    unread?: true;
+}
 /** The last values seen for one signal row. Persisted so a change made while Homebridge was down is still noticed. */
 export interface RowSeen {
     active: boolean;
@@ -35,6 +43,21 @@ export interface RowSeen {
      * waiting for the plugin after a while and then counts it as cleared.
      */
     unwritten?: true;
+    /** How long an `unwritten` row has been waited for while this plugin ran. Restarts add up. */
+    waitedMs?: number;
+}
+/**
+ * The deadlines that were set since the host booted, saved so that a restart of
+ * Homebridge does not forget which those are.
+ */
+export interface SavedOwnDeadlines {
+    /** Which boot that was. After another one, these are like any other saved deadline. */
+    bootId: string;
+    /** The clock less the time since that boot, for the clock that these deadlines fit. */
+    clockOffset: number;
+    /** Alert ids. */
+    alerts: string[];
+    maintenance: boolean;
 }
 /**
  * Which file the signal store was at the last read. An inode number can be used
@@ -110,7 +133,7 @@ export interface PersistedState {
      * changes, and a person can set it by hand in between. Absent until either
      * happens, and the row decides until then.
      */
-    switches: Record<string, LevelState>;
+    switches: Record<string, SwitchState>;
     /** Key: {@link alertTargetKey} or {@link signalTargetKey}. */
     delivered: Record<string, DeliveredRecord>;
     /** Same keys as `delivered`. */
@@ -119,6 +142,8 @@ export interface PersistedState {
     signalStore?: StoreFile;
     /** What has the delivery sensor open, so a restart does not close it for a while. Absent while nothing has. */
     faultCauses?: LastingCause[];
+    /** Absent where the host does not say which boot it is. */
+    ownDeadlines?: SavedOwnDeadlines;
 }
 /** A state with nothing in it: first run, or after a corrupt file. */
 export declare function emptyState(): PersistedState;

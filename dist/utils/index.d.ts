@@ -13,5 +13,6 @@ export * from './redact';
 export * from './retry-after';
 export * from './serial';
 export * from './startup-report';
+export * from './steady-time';
 export * from './timing';
 export * from './validators';

@@ -307,8 +307,8 @@ function everyValue(value, check) {
  *
  * One malformed record makes the whole file corrupt. Dropping just that record
  * would quietly forget an open alert; treating the file as corrupt instead
- * triggers the resolve sweep, which is safe. The two fields that say nothing
- * about an alert are dropped on their own instead.
+ * triggers the resolve sweep, which is safe. The fields that say nothing about
+ * an alert are dropped on their own instead.
  */
 function parseState(raw) {
     let parsed;
@@ -327,6 +327,9 @@ function parseState(raw) {
         if (!isFaultCauses(parsed.faultCauses)) {
             delete parsed.faultCauses;
         }
+        if (!isOwnDeadlines(parsed.ownDeadlines)) {
+            delete parsed.ownDeadlines;
+        }
     }
     return isPersistedState(parsed) ? parsed : undefined;
 }
@@ -335,6 +338,11 @@ function isStoreFile(value) {
 }
 function isFaultCauses(value) {
     return Array.isArray(value) && value.every((cause) => model_1.LASTING_CAUSES.includes(cause));
+}
+function isOwnDeadlines(value) {
+    return isRecord(value) && typeof value.bootId === 'string' && isTime(value.clockOffset)
+        && Array.isArray(value.alerts) && value.alerts.every((id) => typeof id === 'string')
+        && typeof value.maintenance === 'boolean';
 }
 /** Every field of a state this version reads, checked. */
 function isPersistedState(value) {
@@ -349,11 +357,12 @@ function isPersistedState(value) {
         && isTimeOrNull(maintenance.since)
         && isTimeOrNull(maintenance.until)
         && everyValue(value.levels, isLevelState)
-        && everyValue(value.switches, isLevelState)
+        && everyValue(value.switches, (entry) => isLevelState(entry) && (entry.unread === undefined || entry.unread === true))
         && everyValue(value.alerts, (entry) => isTimeOrNull(entry.resolveAt))
         && everyValue(value.rowsSeen, (entry) => typeof entry.active === 'boolean'
             && (0, types_1.isSeverity)(entry.severity) && typeof entry.summary === 'string' && isTime(entry.changedAt)
-            && (entry.unwritten === undefined || entry.unwritten === true))
+            && (entry.unwritten === undefined || entry.unwritten === true)
+            && (entry.waitedMs === undefined || isTime(entry.waitedMs)))
         && everyValue(value.delivered, (entry) => typeof entry.dedupKey === 'string'
             && (0, types_1.isSeverity)(entry.severity) && isTime(entry.openedAt)
             && (entry.summary === undefined || typeof entry.summary === 'string')

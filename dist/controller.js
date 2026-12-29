@@ -31,6 +31,7 @@ const reconcile_1 = require("./state/reconcile");
 const store_1 = require("./state/store");
 const errors_1 = require("./utils/errors");
 const redact_1 = require("./utils/redact");
+const steady_time_1 = require("./utils/steady-time");
 const EMPTY_PLAN = { sendable: [], heldByMaintenance: [], damped: [], rejected: [] };
 /** Owns desired and delivered state and keeps PagerDuty in line with it. */
 class AlertController {
@@ -38,6 +39,7 @@ class AlertController {
     config;
     log;
     now;
+    bootId;
     store;
     sender;
     health = new health_1.DeliveryHealth();
@@ -51,7 +53,7 @@ class AlertController {
     knownForeignWriters = new Set();
     /** Plugins already named for writing an `updated_at` that is not Unix milliseconds. */
     knownBadClocks = new Set();
-    /** When each target's recent triggers were accepted, oldest first. In memory only. */
+    /** When each target's recent triggers were accepted, by {@link steadyNow}, oldest first. In memory only. */
     recentTriggers = new Map();
     /** Damped targets already named in the log. */
     dampedWarned = new Set();
@@ -59,12 +61,12 @@ class AlertController {
     /** The target the request in flight noted as "may be open", if it was the one to note it. */
     notedInFlight;
     ownDeadlines = { alerts: new Set(), maintenance: false };
-    /** The clock less the time this process has run, which changes when the clock is corrected. */
+    /** The clock less {@link steadyNow}, which changes when the clock is corrected. */
     clockOffset = 0;
     /**
      * How long to wait for each plugin that has not written its active signals
-     * again since the store file was lost, in time this process has run. In
-     * memory only: a restart starts each plugin too, which then needs its time.
+     * again since the store file was lost, by {@link steadyNow}. `countedAt` and
+     * `savedAt` say up to when the wait is in the state, and in the state file.
      */
     lostSignalWaits = new Map();
     state;
@@ -72,6 +74,7 @@ class AlertController {
     fault = false;
     faultReport = 'none';
     reader;
+    /** By {@link steadyNow}. */
     storeUnreadableSince = null;
     catalog;
     /** Plugin, signal, and severity. A new summary does not refresh the settings screen. */
@@ -87,6 +90,7 @@ class AlertController {
         this.config = options.config;
         this.log = options.log;
         this.now = options.now ?? Date.now;
+        this.bootId = (options.readBootId ?? steady_time_1.readBootId)();
         for (const alert of this.config.alerts) {
             this.alertsById.set(alert.id, alert);
         }
@@ -123,10 +127,11 @@ class AlertController {
      * itself.
      */
     start() {
-        this.clockOffset = this.now() - performance.now();
+        this.clockOffset = this.now() - (0, steady_time_1.steadyNow)();
         const loaded = this.store.load();
         const state = loaded.state;
         this.state = state;
+        this.recallOwnDeadlines(state);
         this.health.carryOver(state.faultCauses ?? []);
         this.warnAboutKeyChange((0, mutations_1.applyKeyChange)(state, (0, store_1.fingerprintRoutingKey)(this.config.routingKey)));
         if (loaded.outcome === 'corrupt') {
@@ -176,8 +181,11 @@ class AlertController {
     async stop(options = {}) {
         this.stopped = true;
         if (this.started && options.yieldState !== true) {
-            // The next start takes every saved deadline as set by a clock that was right.
+            // After the next boot, every saved deadline is taken as set by a clock that was right.
             this.followClock();
+            if (this.lostSignalWaits.size > 0) {
+                this.persist();
+            }
         }
         clearTimeout(this.timers.deadline);
         clearInterval(this.timers.poll);
@@ -280,8 +288,8 @@ class AlertController {
     }
     reconcileNow() {
         const state = this.requireState();
-        const now = this.now();
-        const damped = this.dampedKeys(now);
+        const steady = (0, steady_time_1.steadyNow)();
+        const damped = this.dampedKeys(steady);
         const plan = (0, reconcile_1.reconcile)({
             desired: (0, desired_1.computeDesired)(this.config, state),
             delivered: state.delivered,
@@ -295,8 +303,8 @@ class AlertController {
             },
         });
         this.pruneRejections(plan);
-        this.noteDamping(plan, damped, now);
-        this.health.observe(plan, now);
+        this.noteDamping(plan, damped, steady);
+        this.health.observe(plan, steady);
         if (this.sender.inOutage) {
             for (const action of plan.sendable) {
                 if (action.kind === 'trigger') {
@@ -367,7 +375,7 @@ class AlertController {
     recordDelivered(action) {
         const state = this.requireState();
         if (action.kind === 'trigger') {
-            this.recentTriggers.set(action.key, [...(this.recentTriggers.get(action.key) ?? []), this.now()]);
+            this.recentTriggers.set(action.key, [...(this.recentTriggers.get(action.key) ?? []), (0, steady_time_1.steadyNow)()]);
             const existing = (0, model_1.acceptedRecord)(state.delivered[action.key]);
             state.delivered[action.key] = {
                 dedupKey: action.dedupKey,
@@ -461,17 +469,35 @@ class AlertController {
     }
     // --- Timers --------------------------------------------------------------------
     /**
+     * Take the deadlines that an earlier run set since this boot as set by this
+     * one. Its clock may have been wrong as well, and be corrected only now.
+     */
+    recallOwnDeadlines(state) {
+        const saved = state.ownDeadlines;
+        delete state.ownDeadlines;
+        if (saved === undefined || saved.bootId !== this.bootId) {
+            return;
+        }
+        this.clockOffset = saved.clockOffset;
+        this.ownDeadlines.maintenance = saved.maintenance;
+        for (const id of saved.alerts) {
+            this.ownDeadlines.alerts.add(id);
+        }
+        this.followClock();
+    }
+    /**
      * Notice a correction of the clock, and move the deadlines that were set
-     * before it in this run. A board with no clock chip starts hours behind, so
-     * without this a timer set before the correction would end at once, and
-     * resolve an alert whose condition is still there. Called before a deadline
-     * is checked or set, so a new one is never moved by an older correction.
+     * before it since the host booted. A board with no clock chip starts hours
+     * behind, so without this a timer set before the correction would end at
+     * once, and resolve an alert whose condition is still there. Called before a
+     * deadline is checked or set, so a new one is never moved by an older
+     * correction.
      *
      * A host that was suspended can look the same. Its timers then count only the
      * time awake, because a late resolve does less harm than an early one.
      */
     followClock() {
-        const offset = this.now() - performance.now();
+        const offset = this.now() - (0, steady_time_1.steadyNow)();
         const jump = Math.round(offset - this.clockOffset);
         if (Math.abs(jump) < settings_1.CLOCK_JUMP_MS) {
             return;
@@ -525,7 +551,7 @@ class AlertController {
     updateFault() {
         const causes = this.health.causes({
             plan: this.plan,
-            now: this.now(),
+            now: (0, steady_time_1.steadyNow)(),
             storeUnreadableSince: this.storeUnreadableSince,
         });
         this.saveFaultCauses(causes);
@@ -641,6 +667,9 @@ class AlertController {
             this.waitForLostSignals(result);
         }
         this.endLostSignals();
+        if ((0, mutations_1.markSwitchesRead)(this.requireState())) {
+            this.store.saveSoon(this.requireState());
+        }
     }
     updateCatalog(catalog) {
         this.catalog = catalog;
@@ -738,7 +767,8 @@ class AlertController {
      * Decide how long to wait for each plugin whose active signals are not in a
      * new store file. Deleting a row that a file never had leaves no trace in it,
      * so without an end such a signal would stay active for good. The wait is
-     * short once the plugin has written something there, and long until then.
+     * short once the plugin has written something there, and long until then. The
+     * long one counts the time that earlier runs waited.
      */
     waitForLostSignals(result) {
         if (!result.complete) {
@@ -747,23 +777,31 @@ class AlertController {
             return;
         }
         const writers = new Set(result.rows.map((row) => row.plugin));
-        for (const plugin of (0, mutations_1.pluginsWithUnwrittenRows)(this.requireState())) {
+        const now = (0, steady_time_1.steadyNow)();
+        for (const [plugin, waitedMs] of (0, mutations_1.pluginsWithUnwrittenRows)(this.requireState())) {
             const hasWritten = writers.has(plugin);
             const wait = this.lostSignalWaits.get(plugin);
             if (this.allowed.includes(plugin) && (wait === undefined || (hasWritten && !wait.hasWritten))) {
-                const waitMs = hasWritten ? settings_1.LOST_SIGNAL_GRACE_MS : settings_1.LOST_SIGNAL_LIMIT_MS;
-                this.lostSignalWaits.set(plugin, { hasWritten, endsAt: performance.now() + waitMs });
+                const waitMs = hasWritten ? settings_1.LOST_SIGNAL_GRACE_MS : Math.max(settings_1.LOST_SIGNAL_GRACE_MS, settings_1.LOST_SIGNAL_LIMIT_MS - waitedMs);
+                this.lostSignalWaits.set(plugin, { countedAt: now, savedAt: now, ...wait, hasWritten, endsAt: now + waitMs });
             }
         }
     }
     /** Count signals as cleared once the wait for their plugin is over. Only after a poll that could read the store. */
     endLostSignals() {
-        for (const [plugin, { endsAt }] of this.lostSignalWaits) {
-            if (performance.now() < endsAt) {
+        const state = this.requireState();
+        const now = (0, steady_time_1.steadyNow)();
+        for (const [plugin, wait] of this.lostSignalWaits) {
+            (0, mutations_1.addWaitedTime)(state, plugin, Math.round(now - wait.countedAt));
+            wait.countedAt = now;
+            if (now < wait.endsAt) {
+                if (now - wait.savedAt >= settings_1.LOST_SIGNAL_SAVE_MS) {
+                    wait.savedAt = now;
+                    this.persist();
+                }
                 continue;
             }
             this.lostSignalWaits.delete(plugin);
-            const state = this.requireState();
             const cleared = (0, mutations_1.clearUnwrittenRows)(state, plugin, { switches: this.drivenSwitches(state), now: this.now() });
             if (cleared.length > 0) {
                 this.log.warn(`signal store: ${(0, redact_1.forLog)(plugin)} has not written ${cleared.length} active signal(s) again since the file was lost; `
@@ -813,9 +851,10 @@ class AlertController {
      */
     noteStoreUnavailable(reason) {
         const now = this.now();
-        this.storeUnreadableSince ??= now;
+        const steady = (0, steady_time_1.steadyNow)();
+        this.storeUnreadableSince ??= steady;
         const line = `signal store unavailable (${reason}); keeping the last rows read`;
-        const quietBusy = reason === 'busy' && now - this.storeUnreadableSince < settings_1.SIGNAL_STORE_FAULT_AFTER_MS;
+        const quietBusy = reason === 'busy' && steady - this.storeUnreadableSince < settings_1.SIGNAL_STORE_FAULT_AFTER_MS;
         if (!quietBusy && now - this.lastStoreWarnAt >= settings_1.OUTAGE_REWARN_MS) {
             this.lastStoreWarnAt = now;
             this.log.warn(line);
@@ -916,7 +955,12 @@ class AlertController {
         }
     }
     persist() {
-        void this.store.save(this.requireState());
+        const state = this.requireState();
+        if (this.bootId !== undefined) {
+            const { alerts, maintenance } = this.ownDeadlines;
+            state.ownDeadlines = { bootId: this.bootId, clockOffset: this.clockOffset, alerts: [...alerts], maintenance };
+        }
+        void this.store.save(state);
     }
     requireState() {
         if (this.state === undefined) {

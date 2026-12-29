@@ -54,17 +54,16 @@ export declare function applyMaintenance(state: PersistedState, write: {
 export declare function cancelDisabledResolveTimers(state: PersistedState, alerts: readonly ResolvedAlert[]): ResolvedAlert[];
 /** The soonest resolve or maintenance deadline, or undefined when none is set. */
 export declare function nextDeadline(state: PersistedState, alerts: readonly ResolvedAlert[]): number | undefined;
-/** The deadlines that were set in this run, and so by the clock as it was then. */
+/** The deadlines that were set since the host booted, and so by the clock as it was then. */
 export interface OwnDeadlines {
     /** Alert ids. */
     alerts: Set<string>;
     maintenance: boolean;
 }
 /**
- * Move the deadlines that were set in this run by a correction of the clock,
- * so each still lasts as long as it was meant to. A deadline from an earlier
- * run was set by a clock that was right, so it stays. Returns true when any
- * moved.
+ * Move the deadlines that were set since the host booted by a correction of the
+ * clock, so each still lasts as long as it was meant to. One from before that
+ * was set by a clock that was right, so it stays. Returns true when any moved.
  */
 export declare function shiftDeadlines(state: PersistedState, own: OwnDeadlines, byMs: number): boolean;
 /** Inputs to {@link applyRows}. */
@@ -99,18 +98,29 @@ export interface RowsResult {
  * row change, so the switch stays and the caller can send the new title.
  * A changed row sets its signal's switch unless a person set the switch after
  * the row changed: the later change wins, by when it happened, not by when it
- * was read. A row that has gone counts as cleared, but only after a read that
- * is known to be complete, and only if it was in this store file before. When
- * the file was lost, its rows are gone without any condition having cleared,
- * so each keeps its last value until its plugin writes it again, or until
+ * was read. Once the store has been read after a person set the switch (see
+ * {@link markSwitchesRead}), every new change of a row is the later one, also
+ * when a clock that was wrong says otherwise.
+ *
+ * A row that has gone counts as cleared, but only after a read that is known to
+ * be complete, and only if it was in this store file before. When the file was
+ * lost, its rows are gone without any condition having cleared, so each keeps
+ * its last value until its plugin writes it again, or until
  * {@link clearUnwrittenRows}.
  */
 export declare function applyRows(state: PersistedState, update: RowsUpdate): RowsResult;
-/** The plugins that have not written an active row again since the store file was lost. */
-export declare function pluginsWithUnwrittenRows(state: PersistedState): Set<string>;
+/**
+ * The plugins that have not written an active row again since the store file was
+ * lost, each with how long it has been waited for. For several rows, that is the
+ * shortest time.
+ */
+export declare function pluginsWithUnwrittenRows(state: PersistedState): Map<string, number>;
+/** Count more time as waited for a plugin's lost rows. */
+export declare function addWaitedTime(state: PersistedState, plugin: string, ms: number): void;
 /**
  * Stop waiting for a plugin to write its lost rows again, and count them as
- * cleared. Returns them by `<plugin>/<signal>`.
+ * cleared. The plugin changed nothing, so a switch that a person set since the
+ * row last changed stays as it is. Returns the rows by `<plugin>/<signal>`.
  */
 export declare function clearUnwrittenRows(state: PersistedState, plugin: string, update: Pick<RowsUpdate, 'switches' | 'now'>): string[];
 /** A person set a signal switch. Returns true when it changed. */
@@ -118,6 +128,11 @@ export declare function applySignalSwitchWrite(state: PersistedState, refKey: st
     on: boolean;
     at: number;
 }): boolean;
+/**
+ * The store was read. What a person set before that is now older than any new
+ * change of a row. Returns true when that was news for a switch.
+ */
+export declare function markSwitchesRead(state: PersistedState): boolean;
 /**
  * Drop level state that no configured level owns.
  *

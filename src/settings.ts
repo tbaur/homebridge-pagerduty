@@ -251,10 +251,14 @@ export const LOST_SIGNAL_GRACE_MS = 60 * 60 * 1_000
  * The same while its plugin has written nothing to the new file. Policy. That
  * says much less, because a plugin may write only when something changes, so
  * the wait is much longer. It still ends: a signal that stays active for good
- * would also keep the next real one from paging. Shorter than a day, because
- * the wait starts again with Homebridge, and some installs restart every night.
+ * would also keep the next real one from paging. The time adds up across
+ * restarts, but each start waits {@link LOST_SIGNAL_GRACE_MS} at least, because
+ * it starts the plugin too.
  */
 export const LOST_SIGNAL_LIMIT_MS = 12 * 60 * 60 * 1_000
+
+/** How often the time waited for a lost signal is saved, for a run that ends without a stop. Policy. */
+export const LOST_SIGNAL_SAVE_MS = 60 * 60 * 1_000
 
 /** Plugins shown under Plugin Signals and accepted in `signals`. */
 export const MAX_SIGNAL_PLUGINS = 20
