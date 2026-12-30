@@ -6,7 +6,6 @@
 [![Node.js](https://img.shields.io/badge/node-22.13%20%7C%7C%2024%20%7C%7C%2026-green)](https://nodejs.org)
 [![certified-by-homebridge](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/homebridge/plugins/latest/assets/badges/homebridge-pagerduty.json&style=flat)](https://github.com/homebridge/plugins/wiki/Certified-by-Homebridge)
 [![Homebridge](https://img.shields.io/badge/homebridge-2.x-purple)](https://homebridge.io)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
 **Page someone through PagerDuty when something goes wrong at home.** Each alert you set up is a HomeKit switch. Turn it on and a PagerDuty alert opens. Turn it off and the alert resolves. A Home automation does the rest: when a leak sensor detects water, the `Leak` switch turns on, and PagerDuty pages whoever is on call.
 
