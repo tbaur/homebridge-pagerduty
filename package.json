@@ -54,7 +54,7 @@
     "globals": "^17.15.1",
     "homebridge": "^2.6.0",
     "jest": "^30.5.2",
-    "ts-jest": "29.4.15",
+    "ts-jest": "29.4.16",
     "typescript": "^6.0.3"
   },
   "engines": {
