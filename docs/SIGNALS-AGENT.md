@@ -113,7 +113,7 @@ Open the store once and keep the connection.
 
 - Write a signal as soon as the plugin knows its state, at startup or later, active or not. Never write `active = 0` as a placeholder before the plugin knows the state.
 - Once the plugin knows every signal it owns, for example after its first complete device list, call `clearExcept` with all their names. That resolves a signal for a device that was removed while Homebridge was down. If the store file was lost too, the signal resolves later, as described below. A device list that failed or came back empty isn't complete.
-- When a condition changes, insert or update its row, and set `updated_at`. A new summary or severity while `active` stays `1` updates the open alert, but a new summary doesn't if the user set their own message. Changing only `updated_at` doesn't update it either.
+- When a condition changes, insert or update its row, and set `updated_at`. While `active` stays `1`, a new summary updates the open alert unless the user set their own message, and a higher severity updates it unless the user chose their own severity. A lower severity sends nothing, and neither does changing only `updated_at`.
 - To clear a condition, write `active = 0`. Deleting its row also clears it, if homebridge-pagerduty has read that row from the current file.
 - When a condition goes away for good, for example because a device was removed from the config, write `active = 0`, or delete its row.
 - If the store file is deleted or replaced, each active signal stays active until its plugin writes it to the new file, active or not.

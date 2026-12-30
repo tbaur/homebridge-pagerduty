@@ -99,7 +99,7 @@ Use the GitHub issue template. Include:
 - Expected vs actual behavior
 - Relevant logs, including the lines from startup. If you turn on `options.diagnosticsInterval` and `options.structuredLogs`, the JSON line after `Diagnostics start` is a useful summary of your setup
 
-**Never paste your integration key.** The plugin never logs it, so as far as the key goes, a log is safe to share. But the log has the names of your alerts and switches in it, so read it before you paste it.
+**Never paste your integration key.** The plugin never logs it, so as far as the key goes, a log is safe to share. But paste only this plugin's lines, because Homebridge prints your HomeKit setup code when it starts. The log also has the names of your alerts and switches in it, and it can have file paths and a host name, so read it before you paste it, and replace anything private.
 
 ## Feature Requests
 

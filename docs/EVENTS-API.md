@@ -43,7 +43,7 @@ When an outage starts, the plugin logs one `warn`. It repeats that at most once 
 
 The sender sends resolves first, then new alerts and severity raises, then summary updates. A summary update doesn't tell the people on call anything new, so a page never waits behind one.
 
-When an alert is [flapping](README-DETAILED.md#flapping), its next new alert or summary update waits. A severity raise and a resolve are never held. Neither can flap, because lowering the severity sends nothing, and each one tells the people on call something new. Holding the rest keeps one flapping condition from pushing the shared sender into PagerDuty's rate limit, because that backoff would delay every other page.
+When an alert is [flapping](README-DETAILED.md#flapping), its next new alert or summary update waits. Flapping never holds a severity raise or a resolve. Neither can flap, because lowering the severity sends nothing, and each one tells the people on call something new. Holding the rest keeps one flapping condition from pushing the shared sender into PagerDuty's rate limit, because that backoff would delay every other page.
 
 The plugin allows 5 seconds for the connection, and the whole request must finish in 30. It refuses a response larger than 64 KiB.
 

@@ -46,17 +46,17 @@ In `config.json`, these settings are under `signals`, by package name. A scoped 
 }
 ```
 
-In that file, `severity` stays `plugin` until you choose a severity. The screen shows the severity the other plugin wrote, and pages use that severity, even after that plugin changes it. If you choose a severity, it stays at that level.
+In that file, `severity` stays `plugin` until you choose a severity. The screen shows the severity the other plugin wrote, and pages use it. If that plugin changes the severity, pages use the new one. If you choose a severity, it stays at that level.
 
 If an allowed plugin starts writing a new signal after you saved the settings, that signal pages with the defaults, as if you had left every setting alone.
 
 ### What happens once a plugin is allowed
 
-- While a signal is active, its PagerDuty alert is open. When the signal clears, the alert resolves. A new summary or severity while the signal stays active updates that alert. A write that only changes `updated_at` doesn't.
+- While a signal is active, its PagerDuty alert is open. When the signal clears, the alert resolves. A new summary or a higher severity while the signal stays active updates that alert. A lower severity sends nothing, because PagerDuty never lowers an alert's severity. A write that only changes `updated_at` sends nothing either.
 - While the maintenance switch is on, new pages are held, unless **Page During Maintenance** is checked for the signal. If the signal is still active when maintenance ends, the page goes out then.
 - If you turn off **Page for this signal**, or uncheck **Allow this plugin to page**, anything it had open resolves.
 - If you remove or disable a plugin while one of its signals is active, nothing clears that signal, and its alert stays open. To resolve it, turn off **Allow this plugin to page**. At startup, the log names each signal that has been active for a day or more.
-- If a signal [flaps](README-DETAILED.md#flapping), its next new page or title update waits until that slows down, and then the plugin sends its current state. A higher severity and a resolve always go out at once. This keeps one flapping condition from delaying everyone else's pages.
+- If a signal [flaps](README-DETAILED.md#flapping), its next new page or title update waits until that slows down, and then the plugin sends its current state. A higher severity and a resolve don't wait for that. This keeps one flapping condition from delaying your other pages.
 - If you edit the config by hand and a plugin's settings become unreadable, such as `"allow": "true"` in quotes, its signals are held: nothing they had open resolves, their switches stay, and nothing is sent for them until you fix the setting. If only one signal's settings are unreadable, that signal keeps paging, and only its switch is kept as it is. `null` counts as not set. The log names each entry.
 
 ### Signal switches
@@ -156,7 +156,7 @@ What your plugin does:
 2. **Open the store once and keep the connection.**
 3. **Only write rows whose `plugin` is your own package name.**
 4. **Write each signal as soon as you know its state,** at startup or later, active or not. Never write `active = 0` as a placeholder before you know: that resolves a page that's still needed, and the next write opens a new one. If your signal names include a device, resolve the signals of devices that are gone once you know every device. The module in [SIGNALS-AGENT.md](SIGNALS-AGENT.md) does that with `clearExcept`.
-5. **When a condition changes, insert or update its row,** and set `updated_at` on every write. A new `summary` or `severity` while `active` stays `1` updates the open PagerDuty alert. A write that only changes `updated_at` doesn't.
+5. **When a condition changes, insert or update its row,** and set `updated_at` on every write. A new `summary` or a higher `severity` while `active` stays `1` updates the open PagerDuty alert. A lower `severity` sends nothing, and neither does a write that only changes `updated_at`.
 6. **To clear a condition, write `active = 0`.** Deleting the row also clears it, but only if this plugin has read that row from the file before: see [a lost file](#how-this-plugin-reads-your-rows). A row never expires, so clear your signals when the user turns signal support off in your plugin.
 7. **Write when something changes, not on a timer,** and at most once per second for each signal.
 
@@ -204,7 +204,7 @@ If the user leaves the settings alone:
 | `dedup_key` | `<source>/<plugin>/<signal>`. `<source>` is the user's `source` setting, `homebridge` by default. |
 | `payload.summary` | Your `summary`, with each run of control characters replaced by a space |
 | `payload.severity` | Your `severity` |
-| `payload.timestamp` | Your `updated_at`. If it's in the future, or more than a year old (as a time in seconds would be), the plugin uses the time that it read the row instead. Unless it was less than a minute ahead, the log then names your plugin once, so write Unix milliseconds. |
+| `payload.timestamp` | Your `updated_at`. If it's in the future, or more than a year old (as a time in seconds would be), the plugin uses the time that it read the row instead. If it's more than a minute in the future, or more than a year old, the log also names your plugin once, so write Unix milliseconds. |
 | `payload.component` | Your `signal` |
 | `payload.group` | Your `plugin` |
 | `payload.custom_details.origin` | `signal` |

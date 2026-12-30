@@ -34,7 +34,7 @@ What happened instead? If PagerDuty shows something different from the log, say 
 
 ## Logs
 
-Run Homebridge with debug logging (`homebridge -D`), and include the lines from startup and everything around the problem. The log has the names of your alerts and switches in it, so read it before you paste it, and replace any name you'd rather not publish.
+Run Homebridge with debug logging (`homebridge -D`), and include the lines from startup and everything around the problem. Paste only this plugin's lines, because Homebridge prints your HomeKit setup code when it starts. The log has the names of your alerts and switches in it, and it can have file paths and a host name too, so read it before you paste it, and replace anything you'd rather not publish.
 
 <details>
 <summary>Click to expand logs</summary>
