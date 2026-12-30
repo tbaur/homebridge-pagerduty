@@ -9,59 +9,59 @@
 
 ## Reporting a Vulnerability
 
-Do not open a public issue. Use GitHub's [private vulnerability reporting](https://github.com/tbaur/homebridge-pagerduty/security/advisories/new), and include a description, how to reproduce it, and the impact.
+Please don't open a public issue. [Report it privately on GitHub](https://github.com/tbaur/homebridge-pagerduty/security/advisories/new) instead. Say what you found, how to reproduce it, and what someone could do with it.
 
 ## Summary
 
-**This plugin needs a PagerDuty integration key and stores it in plain text in the Homebridge configuration file.** Every Homebridge plugin stores its credentials that way, because Homebridge offers no secret store.
+**This plugin needs a PagerDuty integration key, and Homebridge keeps it in plain text in its configuration file.** That's true for the credentials of every Homebridge plugin, because Homebridge has no secret store.
 
-What follows from that:
+This means that:
 
 - Anyone who can read your Homebridge config can page the people on call for that service, with any message they like.
-- The key can only send events to one service. It cannot read incidents, change schedules or reach the rest of your PagerDuty account.
-- PagerDuty accepts events for a deleted or disabled key without saying so. The plugin cannot tell you that a key has been revoked.
+- The key can only send events to one service. It can't read incidents, change schedules or reach the rest of your PagerDuty account.
+- PagerDuty accepts events for a deleted or disabled key without saying so, so the plugin can't tell you that a key has been revoked.
 
-If a key leaks, delete the integration in PagerDuty, create a new one, and put the new key in the plugin settings. The plugin warns about any alerts that were open on the old key.
+If a key leaks, delete the integration in PagerDuty, create a new one, and put the new key in the plugin settings. The plugin then warns you about any alerts that were open on the old key.
 
 ## Security Measures
 
-- **The key in one place.** The integration key is read from configuration, held in memory and sent only to the PagerDuty Events host for the configured region, over HTTPS. It is never written to a log, not even its length or a prefix. It is never placed in an accessory's cache, and never accepted by a script as a command-line argument.
-- **Only a fingerprint at rest.** The state file stores a SHA-256 fingerprint of the key, used only to notice that the key changed.
-- **Redaction by shape, not by name.** `src/utils/redact.ts` matches key-shaped strings by their form, so a PagerDuty error that echoes the key is redacted before it is logged. Errors never include a URL or a request body.
-- **Escaped log values.** Alert names, summaries and anything written by another plugin pass through `forLog`, which escapes control characters and caps length. A value cannot inject a fake log line or terminal escape codes.
-- **Input validation.** Config is checked at startup. A missing key starts nothing. An unusable config disables the platform without unregistering accessories. A bad alert entry is held until it is fixed.
-- **Bounded I/O.** Separate connect and total timeouts on every request, a cap on the response size, and no redirects followed.
-- **Owner-only files.** Everything the plugin writes is readable only by its owner: the `homebridge-pagerduty` directory in the Homebridge storage directory and everything in it, and the settings screen file next to it. Its directories and the signal store are tightened, with a log line, when found with a looser mode. [README-DETAILED.md](docs/README-DETAILED.md#reliability-in-detail) lists the files.
+- **The key stays in one place.** The plugin reads the integration key from the configuration, holds it in memory, and only sends it to the PagerDuty Events host for the region you set, over HTTPS. It never writes the key to a log, not even its length or a prefix, and never puts it in an accessory's cache. The scripts never accept the key as a command-line argument.
+- **Only a fingerprint is saved.** The state file has a SHA-256 fingerprint of the key. The plugin only uses it to notice that the key has changed.
+- **The plugin removes a key from an error.** If a PagerDuty error repeats the key, `src/utils/redact.ts` recognizes it by its shape and removes it before the error is logged. Errors never include a URL or a request body.
+- **Log values are cleaned.** Alert names, and names that other plugins write, go through `forLog` before they're logged. It replaces control characters and limits the length, so nobody can use a name to fake a log line or to send escape codes to your terminal.
+- **Config is checked at startup.** Without a key, nothing starts. If the plugin can't use the config, it disables the platform but keeps your accessories registered. If one alert entry is bad, the plugin holds that alert until you fix it.
+- **Every request has limits.** There's one time limit for connecting, another for the whole request, and a limit on the size of the response. The plugin never follows a redirect.
+- **Only the owner can read the files.** That's true for everything the plugin writes: the `homebridge-pagerduty` directory in the Homebridge storage directory with everything in it, and the settings screen file next to it. If the plugin finds its directories or the signal store with looser permissions, it tightens them and logs that. [README-DETAILED.md](docs/README-DETAILED.md#reliability-in-detail) lists the files.
 - **No runtime dependencies.** HTTPS and SQLite come from Node.
-- **Dependencies audited.** CI fails on a moderate or worse runtime advisory or a high or worse advisory anywhere in the tree, and the release workflow's build job repeats the runtime audit. OSV-Scanner also scans the full tree.
-- **A CI step rejects key-shaped strings** in the docs, source, tests, scripts, schema and workflows, so a key cannot be committed by accident. Tests build their fake keys at runtime, and the suite refuses to run if `PAGERDUTY_ROUTING_KEY` is set.
-- **Opt-in diagnostics are logs only.** `options.diagnosticsInterval` writes a periodic health line from in-memory counters. It makes no network call, and its config summary shows the key only as present or absent.
+- **Dependencies are audited.** CI fails on a moderate or worse advisory in a runtime dependency, and on a high or worse one anywhere in the tree. The release workflow's build job repeats the runtime audit. OSV-Scanner also scans the full tree.
+- **A CI step looks for committed keys.** It fails if the docs, source, tests, scripts, schema or workflows have a value shaped like a key right after a routing key field name, so it catches a config block with a real key in it. It doesn't find a key that stands on its own. Tests build their fake keys at runtime, and the test suite refuses to run if `PAGERDUTY_ROUTING_KEY` is set.
+- **Diagnostics are off by default and only go to the log.** `options.diagnosticsInterval` logs a health line at a regular interval, from counters in memory. It makes no network call, and its config summary only says whether there's a key.
 
 ## The signal store
 
-Other plugins can raise alerts by writing rows to `homebridge-pagerduty/signals-2026-10-24/signals.sqlite` in the Homebridge storage directory. [docs/SIGNALS.md](docs/SIGNALS.md) is the interface, and [docs/SIGNALS-AGENT.md](docs/SIGNALS-AGENT.md) is the same interface written for coding agents.
+Other plugins can raise alerts by writing rows to `homebridge-pagerduty/signals-2026-10-24/signals.sqlite` in the Homebridge storage directory. [docs/SIGNALS.md](docs/SIGNALS.md) describes the interface, and [docs/SIGNALS-AGENT.md](docs/SIGNALS-AGENT.md) describes the same interface for coding agents.
 
-**Allowing a plugin is not authentication.** The **Allow this plugin to page** setting stops a well-behaved plugin from paging someone who never asked it to. It does not stop hostile code: any process that runs as the Homebridge user can write a row under any package name. Such a process can also read `config.json`, and the key in it, so the store adds no new exposure.
+**Allowing a plugin isn't authentication.** The **Allow this plugin to page** setting stops a well-behaved plugin from paging someone who never asked it to. It doesn't stop hostile code, because any process that runs as the Homebridge user can write a row under any package name. But a process like that can also read `config.json`, and the key in it, so the store doesn't expose anything new.
 
-What the plugin does to keep the store safe to read:
+This is how the plugin reads the store safely:
 
-- The list of allowed plugins is part of the SQL query, so rows from other plugins cannot push allowed rows out of the read.
-- Names and text that other plugins write are validated and length-capped. On the settings screen, a plugin's free text is only ever a field's starting value, never a title or description, which the Homebridge UI renders as markup. Package and signal names do appear as section titles, and they are limited to lowercase letters, digits and `@/._-`, so they cannot carry markup.
-- The schema's `CHECK` constraints limit `plugin` to package-name characters and cap every text column. Rows are validated again when read, in case another plugin created the table differently.
-- A read error never clears an alert, so a damaged or locked store cannot silently resolve a page.
+- The list of allowed plugins is part of the SQL query, so rows from other plugins can't push allowed rows out of the read.
+- The plugin checks the names and text that other plugins write, and limits their length. On the settings screen, it only ever uses a plugin's free text as the starting value of a field. It never uses that text as a title or description, because the Homebridge UI renders those as markup. Package and signal names do appear as section titles, but they can only have lowercase letters, digits and `@/._-` in them, so they can't carry markup.
+- The schema's `CHECK` constraints only allow package-name characters in `plugin`, and limit every text column. The plugin checks each row again when it reads it, in case another plugin created the table differently.
+- A read error never clears an alert, so a damaged or locked store can't silently resolve a page.
 
 ## Best Practices for Users
 
-1. Keep Homebridge and this plugin updated.
-2. Run Homebridge with minimal privileges, and do not expose it to the internet.
-3. Protect the Homebridge configuration file and any backup of it as you would a password file, because it contains a key that can page people.
-4. Use a dedicated PagerDuty service, or at least a dedicated integration, for this plugin, so you can revoke its key without affecting anything else.
-5. Allow only plugins you trust under Plugin Signals.
-6. Test once after setup and after any key change, because PagerDuty accepts events for a revoked key.
+1. Keep Homebridge and this plugin up to date.
+2. Run Homebridge with as few privileges as it needs, and don't expose it to the internet.
+3. Protect the Homebridge configuration file, and any backup of it, like a password file, because it has a key in it that can page people.
+4. Use a separate PagerDuty service for this plugin, or at least a separate integration, so you can revoke its key without affecting anything else.
+5. Under Plugin Signals, only allow plugins you trust.
+6. Test once after setup and after every key change, because PagerDuty accepts events for a revoked key.
 
 ## Response Timeline
 
-- **Acknowledgment**: Within 48 hours
+- **First reply**: Within 48 hours
 - **Initial assessment**: Within 1 week
 - **Fix timeline**: Depends on severity
   - Critical: 24-48 hours

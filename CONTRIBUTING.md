@@ -1,10 +1,10 @@
 # Contributing to homebridge-pagerduty
 
-Thank you for your interest in contributing! This guide will help you get started.
+Thanks for helping out. This page explains how to set up the project, make a change and open a pull request.
 
 ## Getting Started
 
-You need **Node.js 22.13 or later, 24 or 26** (the range the plugin declares in `engines`). CI runs the test suite on 22.13.0, 22, 24 and 26.
+You need **Node.js 22.13 or later, 24 or 26**, which is the range in `engines`. CI runs the test suite on 22.13.0, 22, 24 and 26.
 
 1. Fork the repository
 2. Clone your fork:
@@ -28,32 +28,32 @@ npm run lint:fix      # Auto-fix style issues
 npm run typecheck     # src, tests and the JavaScript scripts
 ```
 
-The suite never sends an event. It also refuses to run if `PAGERDUTY_ROUTING_KEY` is set in your environment, which stops a half-finished test from paging a real person.
+The tests never send an event. They also refuse to run if `PAGERDUTY_ROUTING_KEY` is set in your environment, so that a half-finished test can't page a real person.
 
 ### Code Style
 
 - Use `const`/`let`, never `var`
-- Use async/await over raw Promises
+- Use async/await instead of raw Promises
 - Add JSDoc comments for public functions
 - Comments explain *why*, not *what*
 - Follow existing code patterns
 
 ### Making Changes
 
-1. Create a branch named after the Conventional Commit type that the PR title will use, such as `feat/`, `fix/` or `docs/`:
+1. Create a branch. Start its name with the Conventional Commit type that the PR title will use, such as `feat/`, `fix/` or `docs/`:
    ```bash
    git checkout -b fix/short-description
    ```
 2. Make your changes
-3. Add/update tests
-4. Ensure all tests pass: `npm test` (coverage must stay at or above 90%)
-5. Ensure linting passes: `npm run lint`
-6. Rebuild and commit the compiled output: `npm run build`, then commit any changes under `dist/`. `dist/` is tracked in git so installing from a git URL works, and CI fails if it drifts from `src/`.
-7. Commit with a descriptive message
+3. Add or update tests
+4. Make sure all tests pass: `npm test`. Coverage must stay at or above 90%
+5. Make sure linting passes: `npm run lint`
+6. Rebuild and commit the compiled output: run `npm run build`, then commit any changes under `dist/`. `dist/` is in git so that installing from a git URL works, and CI fails if it doesn't match `src/`.
+7. Commit with a message that says what you changed
 
 ### Commit Messages
 
-Follow [Conventional Commits](https://www.conventionalcommits.org). PR titles drive automated releases via release-please, so use prefixes like:
+Follow [Conventional Commits](https://www.conventionalcommits.org). release-please reads the PR titles to decide what to release, so use prefixes like these:
 
 - `feat:` - New feature (minor bump)
 - `fix:` - Bug fix (patch bump)
@@ -62,19 +62,19 @@ Follow [Conventional Commits](https://www.conventionalcommits.org). PR titles dr
 
 Example: `feat: add a routing key per alert`
 
-See [RELEASING.md](RELEASING.md#version-bumps) for the full table.
+[RELEASING.md](RELEASING.md#version-bumps) has the full table.
 
 ## Pull Request Process
 
-1. Update documentation if needed
-2. Ensure CI passes (build, lint, `npm run typecheck`, tests, `dist/` in sync)
-3. Request review from maintainers
+1. Update the docs if your change affects them
+2. Make sure CI passes (build, lint, `npm run typecheck`, tests, `dist/` in sync)
+3. Ask a maintainer for a review
 
-> `CHANGELOG.md` is generated automatically by release-please from your Conventional Commit and PR titles. Do not edit it by hand. See [RELEASING.md](RELEASING.md).
+> release-please writes `CHANGELOG.md` from your Conventional Commit and PR titles, so don't edit it by hand. See [RELEASING.md](RELEASING.md).
 
 ### PR Checklist
 
-- [ ] Tests added/updated
+- [ ] Tests added or updated
 - [ ] Linting passes
 - [ ] `dist/` rebuilt and committed (`npm run build`)
 - [ ] Documentation updated
@@ -83,11 +83,11 @@ See [RELEASING.md](RELEASING.md#version-bumps) for the full table.
 
 ## Changing Behavior
 
-Read the invariants in [DEVELOPMENT.md](DEVELOPMENT.md#invariants) first. Three things are worth knowing before you start:
+Read the invariants in [DEVELOPMENT.md](DEVELOPMENT.md#invariants) first. You should also know these three things before you start:
 
-- **This pages people.** A bug here either wakes someone for nothing or fails to wake them when it matters. Changes to what is sent belong in `src/state/desired.ts` or `src/state/reconcile.ts`, which are pure and tested table-driven.
-- **The signal schema is a published interface.** Other plugins run that exact text, copied from `docs/SIGNALS.md`, `docs/SIGNALS-AGENT.md` or `scripts/reference-writer.js`. Changing it in a way that breaks a writer means a new interface identifier, and a PR that does so needs to say why. See [Signal store interface](DEVELOPMENT.md#signal-store-interface).
-- **Do not break someone's tiles.** An alert switch's identity is its alert id plus severity, and a signal switch's is its package name plus signal name. A change that alters the identity of an existing accessory removes it, with its room and automations. If it must, say so explicitly in the PR so it is handled as a migration.
+- **This plugin pages people.** A bug here either wakes someone for nothing or doesn't wake them when it matters. Changes to what the plugin sends belong in `src/state/desired.ts` or `src/state/reconcile.ts`, which are pure and have table-driven tests.
+- **The signal schema is a published interface.** Other plugins run that exact text, copied from `docs/SIGNALS.md`, `docs/SIGNALS-AGENT.md` or `scripts/reference-writer.js`. If you change it in a way that breaks a writer, it needs a new interface identifier, and your PR needs to say why. See [Signal store interface](DEVELOPMENT.md#signal-store-interface).
+- **Don't break anyone's tiles.** The plugin identifies an alert switch by its alert id plus severity, and a signal switch by its package name plus signal name. If your change alters the identity of an existing accessory, that accessory is removed, with its room and automations. If there's no way around that, say so clearly in the PR, so it's handled as a migration.
 
 ## Reporting Bugs
 
@@ -97,21 +97,21 @@ Use the GitHub issue template. Include:
 - Node.js version
 - Steps to reproduce
 - Expected vs actual behavior
-- Relevant logs. With `options.diagnosticsInterval` set, the `Diagnostics start` line is a useful summary of your setup
+- Relevant logs, including the lines from startup. If you turn on `options.diagnosticsInterval` and `options.structuredLogs`, the JSON line after `Diagnostics start` is a useful summary of your setup
 
-**Never paste your integration key.** The plugin never logs it, so a log is safe to share as far as the key goes. Your alert names and summaries are in the log, so read it before you paste it.
+**Never paste your integration key.** The plugin never logs it, so as far as the key goes, a log is safe to share. But paste only this plugin's lines, because Homebridge prints your HomeKit setup code when it starts. The log also has the names of your alerts and switches in it, and it can have file paths and a host name, so read it before you paste it, and replace anything private.
 
 ## Feature Requests
 
 Open an issue with:
-- Clear description of the feature
-- Use case / why it is needed
-- Any implementation ideas
+- A clear description of the feature
+- What you'd use it for, and why you need it
+- Any ideas you have about how to build it
 
 ## Questions?
 
-Check [existing issues](https://github.com/tbaur/homebridge-pagerduty/issues) first, and open a new one if your question is not already covered.
+Look through the [existing issues](https://github.com/tbaur/homebridge-pagerduty/issues) first, and open a new one if your question isn't there.
 
 ---
 
-Thank you for contributing! 🎉
+Thanks for contributing.
