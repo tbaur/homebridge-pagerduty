@@ -83,7 +83,7 @@ Dependabot titles runtime bumps `fix:` and development bumps `chore:` (see `.git
 
 - **Publishing** uses npm Trusted Publishing (OIDC), so there's no `NPM_TOKEN`. On npmjs.com, link the package to this repo's `release.yml`, under Settings → Trusted Publisher. You only have to do this once.
 - **Actions may create pull requests** (Settings → Actions → General → Workflow permissions). Without it, release-please makes the branch but can't open the PR.
-- **Protect `main`:** a PR is required (0 approvals) and merged by squash, force-pushes and deletions are blocked, and the test matrix, `security`, `secrets` and the OSV scan of the PR must pass before a PR can merge. OSV-Scanner also runs on every push to `main`, so an alert that's been fixed closes when you merge. Release starts on a push to `main` too. The `build` and `verify` jobs run the runtime audit, build, lint and tests before `publish` starts, so nothing reaches npm untested.
+- **Protect `main`:** a PR is required (0 approvals) and merged by squash, force-pushes and deletions are blocked, and `Tests passed` and the OSV scan of the PR must pass before a PR can merge. `Tests passed` is green only when the test matrix, `security` and `secrets` all are. If you add a job to `test.yml` that has to pass, add it to the `needs` of `tests-passed` too. OSV-Scanner also runs on every push to `main`, so an alert that's been fixed closes when you merge. Release starts on a push to `main` too. The `build` and `verify` jobs run the runtime audit, build, lint and tests before `publish` starts, so nothing reaches npm untested.
 
 ## Notes
 
